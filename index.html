@@ -71,11 +71,6 @@
   .card.board .bar span { background: var(--amber); }
   .card.done .bar span { background: var(--done); }
 
-  h2.sec { font-size: 15px; font-weight: 600; color: var(--muted); margin: 26px 0 10px; text-transform: uppercase; letter-spacing: .06em; }
-  .loose { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 8px; }
-  .row { background: var(--card); border: 1px solid var(--line-soft); border-radius: 12px; padding: 10px 14px; display: flex; justify-content: space-between; gap: 10px; font-size: 14px; }
-  .row b { font-weight: 600; }
-  .row .m { color: var(--muted); }
   .empty, .msg { text-align: center; color: var(--muted); padding: 40px 12px; line-height: 1.5; }
   .msg.err { color: var(--red); }
 
@@ -123,7 +118,7 @@
       <button class="tab" type="button" data-tab="next" aria-pressed="false">Próximas</button>
       <button class="tab" type="button" data-tab="done" aria-pressed="false">Hechas</button>
     </div>
-    <p class="hint">Cada escala une una llegada con la siguiente salida del mismo avión, por su matrícula.</p>
+    <p class="hint">Cada escala une una llegada con la siguiente salida del mismo avión, por su matrícula. Los vuelos sin pareja salen solos.</p>
   </div>
 </header>
 
@@ -148,7 +143,7 @@
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
     <button id="keyChange" class="btn" type="button">Clave API</button>
-    <span id="appVersion">v1.0 &middot; 13/12/2026 19:11</span>
+    <span id="appVersion">v1.0 &middot; 13/12/2026 20:19</span>
   </div>
 </footer>
 <script>
@@ -249,24 +244,22 @@ function buildTurns(raw) {
   const offs = all.map((x) => x.off).filter(Boolean);
   state.offsetMin = offs.length ? parseOffset(offs[0]) : null;
 
-  const loose = [];
-  const usable = (x) => {
-    if (CANCELLED.includes(x.status)) { loose.push({ ...x, why: "cancel" }); return false; }
-    if (!x.reg) { loose.push({ ...x, why: "noreg" }); return false; }
-    return true;
-  };
-  const A = arr.filter(usable).sort((p, q) => p.t - q.t);
-  const D = dep.filter(usable).sort((p, q) => p.t - q.t);
-  const used = new Set();
+  // Los cancelados y los que no tienen matrícula no se pueden unir: salen solos, en su propia tarjeta.
+  const pairable = (x) => x.reg && !CANCELLED.includes(x.status);
   const turns = [];
+  for (const x of arr) if (!pairable(x)) turns.push({ a: x, d: null });
+  for (const x of dep) if (!pairable(x)) turns.push({ a: null, d: x });
+  const A = arr.filter(pairable).sort((p, q) => p.t - q.t);
+  const D = dep.filter(pairable).sort((p, q) => p.t - q.t);
+  const used = new Set();
   for (const a of A) {
     const d = D.find((x) => !used.has(x) && x.reg === a.reg && x.t > a.t);
     if (d) used.add(d);
-    turns.push({ a, d: d || null });
+    turns.push({ a, d: d || null }); // sin salida: solo la llegada
   }
-  // Salidas sin llegada en la ventana: el avión ya estaba en el aeropuerto (pernocta o llegó antes).
+  // Salidas sin llegada en la ventana: solo la salida.
   for (const d of D) if (!used.has(d)) turns.push({ a: null, d });
-  return { turns, loose };
+  return { turns };
 }
 
 function parseOffset(s) {
@@ -288,11 +281,22 @@ function classify(turn, now) {
   const landed = a && (a.status === "Arrived" || (a.t <= now && !NOT_FLOWN.includes(a.status)));
   const gone = d && (d.status === "Departed" || (d.t <= now && !NOT_GONE.includes(d.status)));
   const min = (ms) => Math.max(0, Math.round(ms / 60000));
+  const one = a || d;
+  if (CANCELLED.includes(one.status)) return { kind: one.t > now ? "next" : "done", chip: "cancel", label: "Cancelado", sort: one.t > now ? one.t : -one.t };
   if (a && !landed) {
     const m = min(a.t - now);
     return { kind: "next", chip: "next", label: a.status === "Approaching" ? "Aproximando" : m < 60 ? `Llega en ${m} min` : `Llega ${a.hm}`, sort: a.t };
   }
   if (d && gone) return { kind: "done", chip: "done", label: `Salió ${d.hm}`, sort: -d.t };
+  // Solo llegada, ya aterrizada y sin matrícula: no se sabe si sigue en el aeropuerto.
+  if (!d && !a.reg) return { kind: "done", chip: "done", label: `Llegó ${a.hm}`, sort: -a.t };
+  // Solo salida y sin matrícula: no se sabe si el avión ya está.
+  if (!a && !d.reg) {
+    if (d.status === "Boarding") return { kind: "next", chip: "board", label: "Embarcando", sort: d.t };
+    if (d.status === "GateClosed") return { kind: "next", chip: "board", label: "Puerta cerrada", sort: d.t };
+    const m = min(d.t - now);
+    return { kind: "next", chip: "next", label: m < 60 ? `Sale en ${m} min` : `Sale ${d.hm}`, sort: d.t };
+  }
   // En tierra
   let chip = "ground", label = a ? `En tierra · ${fmtDur(min(now - a.t))}` : "En tierra";
   if (d && d.status === "Boarding") { chip = "board"; label = "Embarcando"; }
@@ -313,14 +317,15 @@ function cardHtml(turn, c, now) {
   const route = `${a ? a.other : "···"} – ${d ? d.other : "···"}`;
   const gate = (d && d.gate) || (a && a.gate);
   const model = (a && a.model) || (d && d.model);
-  const path = [`${a ? esc(a.otherCity) : "Llegó antes"} → ${esc(base)} → ${d ? esc(d.otherCity) : "sin salida en el horario"}`]
-    .concat(gate ? [`Puerta ${esc(gate)}`] : []).join(" · ");
+  const where = a && d ? `${esc(a.otherCity)} → ${esc(base)} → ${esc(d.otherCity)}`
+    : a ? `${esc(a.otherCity)} → ${esc(base)} · Solo llegada` : `${esc(base)} → ${esc(d.otherCity)} · Solo salida`;
+  const path = [where].concat(gate ? [`Puerta ${esc(gate)}`] : []).join(" · ");
   const reg = (a || d).reg;
   let prog = 0;
   if (c.kind === "done") prog = 100;
-  else if (c.kind === "ground") prog = a && d ? Math.min(100, Math.max(0, (now - a.t) / (d.t - a.t) * 100)) : a ? 100 : 0;
+  else if (c.kind === "ground" && a && d) prog = Math.min(100, Math.max(0, (now - a.t) / (d.t - a.t) * 100));
   const side = (x, isArr) => {
-    if (!x) return `<span class="h">—</span><span class="n">${isArr ? "llegó antes" : "sin salida"}</span>`;
+    if (!x) return `<span class="h">—</span><span class="n">${isArr ? "sin llegada" : "sin salida"}</span>`;
     const verb = isArr ? (c.kind === "next" ? "llega" : "llegó") : (c.kind === "done" ? "salió" : "sale");
     const late = x.late >= 5 ? ` · <span class="late">+${x.late}</span>` : "";
     return `<span class="h${x.late >= 5 ? " late" : ""}">${esc(x.hm)}</span><span class="n">${esc(x.no)} ${verb}${late}</span>`;
@@ -328,19 +333,13 @@ function cardHtml(turn, c, now) {
   return `<article class="card ${c.kind}${c.chip === "board" ? " board" : ""}">
     <div class="head"><h3 class="route">${esc(route)}</h3><span class="chip ${c.chip}">${esc(c.label)}</span></div>
     <div class="path">${path}</div>
-    <div class="reg">${PLANE}<span>Matrícula <strong>${esc(reg)}</strong>${model ? " · " + esc(model) : ""}</span></div>
+    <div class="reg">${PLANE}<span>${reg ? `Matrícula <strong>${esc(reg)}</strong>` : "Matrícula sin asignar"}${model ? " · " + esc(model) : ""}</span></div>
     <div class="times">
       <div class="t">${side(a, true)}</div>
       <div class="bar"><span style="width:${prog.toFixed(0)}%"></span></div>
       <div class="t r">${side(d, false)}</div>
     </div>
   </article>`;
-}
-
-function looseHtml(x) {
-  const verb = x.dir === "arr" ? `desde ${esc(x.otherCity || x.other)}` : `a ${esc(x.otherCity || x.other)}`;
-  return `<div class="row"><span><b>${esc(x.hm)}</b> ${esc(x.no)} <span class="m">${x.dir === "arr" ? "llegada" : "salida"} ${verb}</span></span>` +
-    `<span class="m">${x.why === "cancel" ? "Cancelado" : esc(x.model || "sin matrícula")}</span></div>`;
 }
 
 function render() {
@@ -356,11 +355,7 @@ function render() {
   else status.className = "msg hidden";
 
   const groups = { ground: [], next: [], done: [] };
-  const loose = { ground: [], next: [], done: [] };
-  if (state.data) {
-    for (const t of state.data.turns) { const c = classify(t, now); groups[c.kind].push({ t, c }); }
-    for (const x of state.data.loose) loose[x.why === "cancel" || x.t > now ? "next" : "done"].push(x);
-  }
+  if (state.data) for (const t of state.data.turns) { const c = classify(t, now); groups[c.kind].push({ t, c }); }
   tabs.forEach((b) => {
     const id = b.dataset.tab;
     const name = { ground: "En tierra", next: "Próximas", done: "Hechas" }[id];
@@ -370,15 +365,8 @@ function render() {
   if (!state.data) { if (!state.loading) list.innerHTML = ""; return; }
 
   const g = groups[state.tab].sort((p, q) => p.c.sort - q.c.sort);
-  const extra = loose[state.tab].sort((p, q) => (state.tab === "done" ? q.t - p.t : p.t - q.t));
-  let html = g.length ? `<div class="grid">${g.map(({ t, c }) => cardHtml(t, c, now)).join("")}</div>`
+  list.innerHTML = g.length ? `<div class="grid">${g.map(({ t, c }) => cardHtml(t, c, now)).join("")}</div>`
     : `<div class="empty">No hay escalas en esta lista.</div>`;
-  if (extra.length) {
-    html += `<h2 class="sec">Vuelos sin escala (${extra.length})</h2>` +
-      `<p class="hint" style="margin-top:-4px;margin-bottom:10px">Cancelados o todavía sin matrícula: no se pueden unir con otro vuelo.</p>` +
-      `<div class="loose">${extra.map(looseHtml).join("")}</div>`;
-  }
-  list.innerHTML = html;
   $("updated").textContent = state.loadedAt ? `Actualizado a las ${clockText(state.loadedAt)} · ${state.data.turns.length} escalas` : "";
 }
 
