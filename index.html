@@ -38,9 +38,12 @@
   h1 { margin: 6px 0 0; font-family: "Barlow Condensed", "Barlow", sans-serif; font-weight: 700; font-size: 32px; letter-spacing: .005em; }
   #clock { font-family: "Barlow Condensed", "Barlow", sans-serif; font-size: 28px; font-weight: 500; color: var(--muted); white-space: nowrap; }
 
-  .tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 14px; max-width: 560px; }
-  .tab { height: 44px; border-radius: 999px; background: var(--card); border: 1px solid var(--line); font-weight: 600; white-space: nowrap; }
-  .tab[aria-pressed="true"] { background: var(--amber); border-color: var(--amber); color: var(--amber-ink); }
+  .summary { margin: 12px 0 0; font-size: 15px; font-weight: 600; color: var(--soft); min-height: 1.2em; }
+  .airline { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 14px; font-weight: 600; color: var(--soft); }
+  .al { display: inline-flex; align-items: center; gap: 7px; }
+  .al-code { display: inline-block; min-width: 30px; text-align: center; padding: 2px 6px; border-radius: 6px; color: #0b1220; font-weight: 600; font-size: 13px; letter-spacing: .04em; }
+  .now-line { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; color: var(--amber); font-weight: 600; font-size: 14px; scroll-margin-top: 8px; }
+  .now-line::before, .now-line::after { content: ""; flex: 1; height: 2px; background: var(--amber); opacity: .6; }
   .hint { margin: 10px 0 0; font-size: 13px; color: var(--muted); line-height: 1.4; }
 
   main { flex: 1; padding-bottom: 24px; }
@@ -114,12 +117,8 @@
       </div>
       <div id="clock">--:--</div>
     </div>
-    <div class="tabs" role="group" aria-label="Lista">
-      <button class="tab" type="button" data-tab="ground" aria-pressed="true">En tierra</button>
-      <button class="tab" type="button" data-tab="next" aria-pressed="false">Próximas</button>
-      <button class="tab" type="button" data-tab="done" aria-pressed="false">Hechas</button>
-    </div>
-    <p class="hint">Cada escala une una llegada con la siguiente salida del mismo avión, por su matrícula. Los vuelos sin pareja salen solos.</p>
+    <p id="summary" class="summary"></p>
+    <p class="hint">Todas las escalas del aeropuerto por orden de hora. Cada una une una llegada con la siguiente salida del mismo avión (por matrícula o, si falta, por número de vuelo). Los vuelos sin pareja salen solos.</p>
   </div>
 </header>
 
@@ -144,7 +143,7 @@
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
     <button id="keyChange" class="btn" type="button">Clave API</button>
-    <span id="appVersion">v1.3 &middot; 13/12/2026 20:39</span>
+    <span id="appVersion">v1.4 &middot; 13/12/2026 21:21</span>
   </div>
 </footer>
 <script>
@@ -189,7 +188,7 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const pad = (n) => String(n).padStart(2, "0");
 
-let state = { airport: "", tab: "ground", data: null, loadedAt: null, offsetMin: null, loading: false, error: "" };
+let state = { airport: "", scrollToNow: false, data: null, loadedAt: null, offsetMin: null, loading: false, error: "" };
 
 // ---------- Datos de la API ----------
 
@@ -245,6 +244,7 @@ function normalize(f, dir) {
   if (!best) return null;
   return {
     dir, no: String(f.number || "").replace(/\s+/g, ""), status: f.status || "Unknown",
+    alName: (f.airline && f.airline.name) || "", alCode: (f.airline && (f.airline.iata || f.airline.icao)) || String(f.number || "").slice(0, 2),
     reg: cleanReg(f.aircraft && f.aircraft.reg), model: shortModel(f.aircraft && f.aircraft.model),
     other: other.iata || other.icao || "···", otherCity: cityName(other.iata, other.municipalityName || other.shortName || other.name),
     gate: mv.gate || "", terminal: mv.terminal || "",
@@ -350,6 +350,13 @@ function fmtDur(m) { return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${pad
 
 const PLANE = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9aa6ba" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 13l8-2 4-8h2l-2 8 6 1 2-3h1l-1 5 1 5h-1l-2-3-6 1 2 8h-2l-4-8-8-2z"/></svg>';
 
+// Color fijo por compañía, a partir de su código: así cada una se reconoce de un vistazo.
+function airlineColor(code) {
+  let h = 0;
+  for (const ch of String(code)) h = (h * 31 + ch.charCodeAt(0)) % 360;
+  return `hsl(${h} 70% 72%)`;
+}
+
 function cardHtml(turn, c, now) {
   const { a, d } = turn;
   const base = AIRPORTS[state.airport] || state.airport;
@@ -369,7 +376,11 @@ function cardHtml(turn, c, now) {
     const late = x.late >= 5 ? ` · <span class="late">+${x.late}</span>` : "";
     return `<span class="h${x.late >= 5 ? " late" : ""}">${esc(x.hm)}</span><span class="n">${esc(x.no)} ${verb}${late}</span>`;
   };
+  const airlines = [a, d].filter(Boolean).filter((x, i, arr) => arr.findIndex((y) => y.alCode === x.alCode) === i);
+  const airlineHtml = airlines.map((x) =>
+    `<span class="al"><span class="al-code" style="background:${airlineColor(x.alCode)}">${esc(x.alCode)}</span>${esc(x.alName || x.alCode)}</span>`).join("");
   return `<article class="card ${c.kind}${c.chip === "board" ? " board" : ""}">
+    <div class="airline">${airlineHtml}</div>
     <div class="head"><h3 class="route">${esc(route)}</h3><span class="chip ${c.chip}">${esc(c.label)}</span></div>
     <div class="path">${path}</div>
     <div class="reg">${PLANE}<span>${reg ? `Matrícula <strong>${esc(reg)}</strong>` : "Matrícula sin asignar"}${model ? " · " + esc(model) : ""}</span></div>
@@ -387,27 +398,29 @@ function render() {
   $("clock").textContent = clockText(now);
   $("airportName").textContent = state.airport ? (AIRPORTS[state.airport] || "") : "";
   const status = $("status"), list = $("list");
-  const tabs = document.querySelectorAll(".tab");
 
   if (state.loading && !state.data) { status.className = "msg"; status.textContent = "Cargando vuelos…"; list.innerHTML = ""; }
   else if (state.error) { status.className = "msg err"; status.textContent = state.error; }
   else if (!state.airport && $("setup").classList.contains("hidden")) { status.className = "msg"; status.textContent = "Escribe el código IATA del aeropuerto (por ejemplo, SVQ)."; }
   else status.className = "msg hidden";
 
-  const groups = { ground: [], next: [], done: [] };
-  if (state.data) for (const t of state.data.turns) { const c = classify(t, now); groups[c.kind].push({ t, c }); }
-  tabs.forEach((b) => {
-    const id = b.dataset.tab;
-    const name = { ground: "En tierra", next: "Próximas", done: "Hechas" }[id];
-    b.textContent = state.data ? `${name} · ${groups[id].length}` : name;
-    b.setAttribute("aria-pressed", String(id === state.tab));
-  });
-  if (!state.data) { if (!state.loading) list.innerHTML = ""; return; }
+  if (!state.data) { $("summary").textContent = ""; if (!state.loading) list.innerHTML = ""; return; }
 
-  const g = groups[state.tab].sort((p, q) => p.c.sort - q.c.sort);
-  list.innerHTML = g.length ? `<div class="grid">${g.map(({ t, c }) => cardHtml(t, c, now)).join("")}</div>`
-    : `<div class="empty">No hay escalas en esta lista.</div>`;
-  $("updated").textContent = state.loadedAt ? `Actualizado a las ${clockText(state.loadedAt)} · ${state.data.turns.length} escalas` : "";
+  // Un solo listado con todas las escalas, por orden de hora (la llegada, o la salida si no hay llegada).
+  const all = state.data.turns.map((t) => ({ t, c: classify(t, now), at: t.a ? t.a.t : t.d.t })).sort((p, q) => p.at - q.at);
+  const count = (k) => all.filter((x) => x.c.kind === k).length;
+  $("summary").textContent = `${all.length} escalas · ${count("ground")} en tierra · ${count("next")} próximas · ${count("done")} hechas`;
+  // La línea «Ahora» va antes de la primera escala que todavía no ha empezado.
+  const cut = all.findIndex((x) => x.at > now);
+  const nowLine = `<div class="now-line" id="nowLine"><span>Ahora · ${clockText(now)}</span></div>`;
+  const cards = all.map((x, i) => (i === cut ? nowLine : "") + cardHtml(x.t, x.c, now)).join("") + (cut === -1 ? nowLine : "");
+  list.innerHTML = all.length ? `<div class="grid">${cards}</div>` : `<div class="empty">No hay vuelos en estas horas.</div>`;
+  if (state.scrollToNow) {
+    state.scrollToNow = false;
+    const el = $("nowLine");
+    if (el) el.scrollIntoView({ block: "start" });
+  }
+  $("updated").textContent = state.loadedAt ? `Actualizado a las ${clockText(state.loadedAt)}` : "";
 }
 
 // ---------- Acciones ----------
@@ -423,6 +436,7 @@ async function load() {
     if (code !== state.airport) return; // se cambió de aeropuerto mientras cargaba
     state.data = buildTurns(raw);
     state.loadedAt = Date.now();
+    state.scrollToNow = true;
   } catch (e) {
     if (code !== state.airport) return;
     state.error = e instanceof TypeError ? "No se ha podido conectar con AeroDataBox. Comprueba la conexión." : e.message;
@@ -449,7 +463,6 @@ function init() {
   $("airportList").innerHTML = Object.entries(AIRPORTS).map(([c, n]) => `<option value="${c}">${esc(n)}</option>`).join("");
   $("airportInput").addEventListener("change", (e) => setAirport(e.target.value));
   $("airportInput").addEventListener("keydown", (e) => { if (e.key === "Enter") setAirport(e.target.value); });
-  document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => { state.tab = b.dataset.tab; render(); }));
   $("refresh").addEventListener("click", load);
   $("keyChange").addEventListener("click", () => showSetup($("setup").classList.contains("hidden")));
   $("keySave").addEventListener("click", () => {
