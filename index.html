@@ -71,7 +71,7 @@
   .kv .m, .leg .none { color: var(--muted); font-weight: 400; }
   .leg .none { margin: 0; font-size: 12.5px; }
   .early { color: #86efac; }
-  .card.board { border-color: var(--amber); }
+  .card.ground, .card.board { border-color: var(--amber); } /* avión en tierra: marco amarillo */
   .card.next { opacity: .85; }
   .card.done { opacity: .72; }
   .card .head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
@@ -169,7 +169,7 @@
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
     <button id="keyChange" class="btn" type="button">Clave API</button>
-    <span id="appVersion">v1.11 &middot; 13/12/2026 23:05</span>
+    <span id="appVersion">v1.12 &middot; 13/12/2026 23:15</span>
   </div>
 </footer>
 <script>
@@ -371,7 +371,7 @@ function applyFr24(wanted) {
 
 // Llegadas que ya deberían haber aterrizado (o casi) y aún no constan como aterrizadas.
 const IN_AIR = (x, now) => x.dir === "arr" && x.status !== "Arrived" && !CANCELLED.includes(x.status) &&
-  x.status !== "Diverted" && x.t <= now + 30 * 60e3;
+  x.status !== "Diverted" && x.t <= now + 60 * 60e3; // 1 h antes, por si aterriza antes de hora
 
 // onStep(hechas, total) se llama tras cada tanda, para ir pintando la lista con lo conseguido.
 async function addRegsFromFR24(flights, token, onStep) {
