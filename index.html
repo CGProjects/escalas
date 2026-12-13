@@ -59,6 +59,10 @@
   .chev { margin-left: auto; width: 10px; height: 10px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); transition: transform .15s; }
   .card[open] .chev { transform: rotate(-135deg); }
   .more { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+  .info { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .info div { display: flex; flex-direction: column; }
+  .info span { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+  .info b { font-size: 13.5px; font-weight: 600; }
   .legs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
   .leg h4 { margin: 0 0 3px; font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .07em; }
   .kv { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; line-height: 1.6; }
@@ -165,7 +169,7 @@
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
     <button id="keyChange" class="btn" type="button">Clave API</button>
-    <span id="appVersion">v1.9 &middot; 13/12/2026 22:43</span>
+    <span id="appVersion">v1.10 &middot; 13/12/2026 22:48</span>
   </div>
 </footer>
 <script>
@@ -495,8 +499,10 @@ function cardHtml(turn, c, now) {
     `<span class="al"><span class="al-code" style="background:${airlineColor(x.alCode)}">${esc(x.alCode)}</span>${esc(x.alName || x.alCode)}</span>`).join("");
   // Tiempo de escala programado (salida programada − llegada programada), en medio de la barra.
   const planned = a && d && a.sched && d.sched ? Math.round((d.sched.ms - a.sched.ms) / 60000) : null;
+  // Desplegable solo si hay algo que no esté ya en la tarjeta.
+  const more = detailsHtml(turn);
   const body = `
-      <div class="airline">${airlineHtml}</div>
+      <div class="airline">${airlineHtml}${more ? `<span class="chev" aria-hidden="true"></span>` : ""}</div>
       <div class="head"><h3 class="route">${esc(route)}</h3><span class="chip ${c.chip}">${esc(c.label)}</span></div>
       <div class="reg">${PLANE}<span>${reg ? `Matrícula <strong>${esc(reg)}</strong>` : "Matrícula sin asignar"}${model ? " · " + esc(model) : ""}</span></div>
       ${turn.byNumber ? `<div class="guess">Unida por nº de vuelo</div>` : ""}
@@ -506,8 +512,6 @@ function cardHtml(turn, c, now) {
         <div class="t r">${side(d, false)}</div>
       </div>`;
   const cls = `card ${c.kind}${c.chip === "board" ? " board" : ""}`;
-  // Desplegable solo si hay algo que no esté ya en la tarjeta (de momento, nada).
-  const more = detailsHtml(turn);
   if (!more) return `<article class="${cls}"><div class="body">${body}</div></article>`;
   const key = turnKey(turn);
   return `<details class="${cls}" data-key="${esc(key)}"${state.open.has(key) ? " open" : ""}>
@@ -522,10 +526,13 @@ function turnKey({ a, d }) {
   return `${k(a)}|${k(d)}`;
 }
 
-// Lo que se ve al desplegar la tarjeta. Vacío por ahora (lo anterior repetía las horas): sin contenido,
-// la tarjeta no es desplegable. Pendiente de que el usuario decida qué poner.
-function detailsHtml() {
-  return "";
+// Lo que se ve al desplegar la tarjeta: puerta, terminal y mostradores de facturación de la salida
+// (nada que ya esté en la tarjeta). Sin ninguno de esos datos, la tarjeta no es desplegable.
+function detailsHtml({ d }) {
+  if (!d) return "";
+  const items = [["Puerta", d.gate], ["Terminal", d.terminal], ["Facturación", d.desk]].filter(([, v]) => v);
+  if (!items.length) return "";
+  return `<div class="info">${items.map(([k, v]) => `<div><span>${k}</span><b>${esc(v)}</b></div>`).join("")}</div>`;
 }
 
 function render() {
