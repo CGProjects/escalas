@@ -48,7 +48,21 @@
 
   main { flex: 1; padding-bottom: 24px; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 12px; }
-  .card { background: var(--card); border: 1px solid var(--line-soft); border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 9px; }
+  .card { background: var(--card); border: 1px solid var(--line-soft); border-radius: 16px; padding: 16px; display: block; align-self: start; }
+  .card > summary { list-style: none; cursor: pointer; display: flex; flex-direction: column; gap: 9px; }
+  .card > summary::-webkit-details-marker { display: none; }
+  .card > summary:focus-visible { outline: 2px solid var(--sky); outline-offset: 6px; border-radius: 8px; }
+  .chev { margin-left: auto; width: 10px; height: 10px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); transition: transform .15s; }
+  .card[open] .chev { transform: rotate(-135deg); }
+  .more { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 12px; }
+  .legs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  .leg h4 { margin: 0 0 6px; font-size: 12.5px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .07em; }
+  .kv { display: flex; flex-direction: column; margin-bottom: 6px; }
+  .kv span { font-size: 12px; color: var(--muted); }
+  .kv b { font-size: 14.5px; font-weight: 600; overflow-wrap: anywhere; }
+  .kv .m, .leg .none { color: var(--muted); font-weight: 400; }
+  .leg .none { margin: 0; font-size: 13.5px; }
+  .early { color: #86efac; }
   .card.board { border-color: var(--amber); }
   .card.next { opacity: .85; }
   .card.done { opacity: .72; }
@@ -118,7 +132,7 @@
       <div id="clock">--:--</div>
     </div>
     <p id="summary" class="summary"></p>
-    <p class="hint">Todas las escalas del aeropuerto por hora programada de llegada. Cada una une una llegada con la siguiente salida del mismo avión (por matrícula o, si falta, por número de vuelo). Los vuelos sin pareja salen solos.</p>
+    <p class="hint">Solo vuelos de Ryanair, por hora programada de llegada. Pulsa una escala para ver el detalle. Cada una une una llegada con la siguiente salida del mismo avión (por matrícula o, si falta, por número de vuelo). Los vuelos sin pareja salen solos.</p>
   </div>
 </header>
 
@@ -147,7 +161,7 @@
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
     <button id="keyChange" class="btn" type="button">Clave API</button>
-    <span id="appVersion">v1.6 &middot; 13/12/2026 22:13</span>
+    <span id="appVersion">v1.7 &middot; 13/12/2026 22:26</span>
   </div>
 </footer>
 <script>
@@ -193,7 +207,7 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const pad = (n) => String(n).padStart(2, "0");
 
-let state = { airport: "", scrollToNow: false, data: null, loadedAt: null, offsetMin: null, loading: false, error: "" };
+let state = { airport: "", scrollToNow: false, open: new Set(), data: null, loadedAt: null, offsetMin: null, loading: false, error: "" };
 
 // ---------- Datos de la API ----------
 
@@ -252,15 +266,20 @@ function normalize(f, dir) {
     alName: (f.airline && f.airline.name) || "", alCode: (f.airline && (f.airline.iata || f.airline.icao)) || String(f.number || "").slice(0, 2),
     reg: cleanReg(f.aircraft && f.aircraft.reg), model: shortModel(f.aircraft && f.aircraft.model),
     other: other.iata || other.icao || "···", otherCity: cityName(other.iata, other.municipalityName || other.shortName || other.name),
-    gate: mv.gate || "", terminal: mv.terminal || "",
+    gate: mv.gate || "", terminal: mv.terminal || "", desk: mv.checkInDesk || "", callSign: f.callSign || "",
+    regFrom: f.aircraft && f.aircraft.reg ? "AeroDataBox" : "",
     t: best.ms, hm: best.hm || clockText(best.ms), sched, late: sched && rev ? Math.round((rev.ms - sched.ms) / 60000) : 0,
     off: best.off
   };
 }
 
+// Solo vuelos de Ryanair (FR, y RK de Ryanair UK). Para ver todas las compañías, vaciar la lista.
+const ONLY_AIRLINES = ["FR", "RK"];
+const wantedAirline = (x) => !ONLY_AIRLINES.length || ONLY_AIRLINES.includes(x.alCode) || ONLY_AIRLINES.includes(x.no.slice(0, 2));
+
 function normalizeAll(raw) {
-  const arr = raw.arrivals.map((f) => normalize(f, "arr")).filter(Boolean);
-  const dep = raw.departures.map((f) => normalize(f, "dep")).filter(Boolean);
+  const arr = raw.arrivals.map((f) => normalize(f, "arr")).filter(Boolean).filter(wantedAirline);
+  const dep = raw.departures.map((f) => normalize(f, "dep")).filter(Boolean).filter(wantedAirline);
   const offs = arr.concat(dep).map((x) => x.off).filter(Boolean);
   state.offsetMin = offs.length ? parseOffset(offs[0]) : null;
   return { arr, dep };
@@ -430,16 +449,13 @@ function classify(turn, now) {
   if (!d && !a.reg) return { kind: "done", chip: "done", label: `Llegó ${a.hm}`, sort: -a.t };
   // Solo salida y sin matrícula: no se sabe si el avión ya está.
   if (!a && !d.reg) {
-    if (d.status === "Boarding") return { kind: "next", chip: "board", label: "Embarcando", sort: d.t };
-    if (d.status === "GateClosed") return { kind: "next", chip: "board", label: "Puerta cerrada", sort: d.t };
     const m = min(d.t - now);
     return { kind: "next", chip: "next", label: m < 60 ? `Sale en ${m} min` : `Sale ${d.hm}`, sort: d.t };
   }
   // En tierra
+  // (El estado de embarque de la API no se muestra: solo el tiempo en tierra o lo que falta para salir.)
   let chip = "ground", label = a ? `En tierra · ${fmtDur(min(now - a.t))}` : "En tierra";
-  if (d && d.status === "Boarding") { chip = "board"; label = "Embarcando"; }
-  else if (d && d.status === "GateClosed") { chip = "board"; label = "Puerta cerrada"; }
-  else if (d && d.t - now <= 20 * 60000) { chip = "board"; label = `Sale en ${min(d.t - now)} min`; }
+  if (d && d.t - now <= 20 * 60000) { chip = "board"; label = `Sale en ${min(d.t - now)} min`; }
   return { kind: "ground", chip, label, sort: d ? d.t : Infinity };
 }
 
@@ -478,18 +494,76 @@ function cardHtml(turn, c, now) {
   const airlines = [a, d].filter(Boolean).filter((x, i, arr) => arr.findIndex((y) => y.alCode === x.alCode) === i);
   const airlineHtml = airlines.map((x) =>
     `<span class="al"><span class="al-code" style="background:${airlineColor(x.alCode)}">${esc(x.alCode)}</span>${esc(x.alName || x.alCode)}</span>`).join("");
-  return `<article class="card ${c.kind}${c.chip === "board" ? " board" : ""}">
-    <div class="airline">${airlineHtml}</div>
-    <div class="head"><h3 class="route">${esc(route)}</h3><span class="chip ${c.chip}">${esc(c.label)}</span></div>
-    <div class="path">${path}</div>
-    <div class="reg">${PLANE}<span>${reg ? `Matrícula <strong>${esc(reg)}</strong>` : "Matrícula sin asignar"}${model ? " · " + esc(model) : ""}</span></div>
-    ${turn.byNumber ? `<div class="guess">Unida por nº de vuelo</div>` : ""}
-    <div class="times">
-      <div class="t">${side(a, true)}</div>
-      <div class="bar"><span style="width:${prog.toFixed(0)}%"></span></div>
-      <div class="t r">${side(d, false)}</div>
+  const key = turnKey(turn);
+  return `<details class="card ${c.kind}${c.chip === "board" ? " board" : ""}" data-key="${esc(key)}"${state.open.has(key) ? " open" : ""}>
+    <summary>
+      <div class="airline">${airlineHtml}<span class="chev" aria-hidden="true"></span></div>
+      <div class="head"><h3 class="route">${esc(route)}</h3><span class="chip ${c.chip}">${esc(c.label)}</span></div>
+      <div class="reg">${PLANE}<span>${reg ? `Matrícula <strong>${esc(reg)}</strong>` : "Matrícula sin asignar"}${model ? " · " + esc(model) : ""}</span></div>
+      ${turn.byNumber ? `<div class="guess">Unida por nº de vuelo</div>` : ""}
+      <div class="times">
+        <div class="t">${side(a, true)}</div>
+        <div class="bar"><span style="width:${prog.toFixed(0)}%"></span></div>
+        <div class="t r">${side(d, false)}</div>
+      </div>
+    </summary>
+    <div class="more">
+      <div class="path">${path}</div>
+      ${detailsHtml(turn)}
     </div>
-  </article>`;
+  </details>`;
+}
+
+// Identifica una escala entre recargas, para que siga desplegada si lo estaba.
+function turnKey({ a, d }) {
+  const k = (x) => (x ? `${x.no}@${x.sched ? x.sched.ms : x.t}` : "");
+  return `${k(a)}|${k(d)}`;
+}
+
+const ARR_STATUS = { Expected: "Programado", EnRoute: "En vuelo", Approaching: "Aproximando", Arrived: "Aterrizado",
+  Delayed: "Retrasado", Diverted: "Desviado", Canceled: "Cancelado", CanceledUncertain: "Posible cancelación" };
+const DEP_STATUS = { Departed: "Despegado", Delayed: "Retrasado", Canceled: "Cancelado", CanceledUncertain: "Posible cancelación" };
+
+// Lo que se ve al desplegar la tarjeta.
+function detailsHtml({ a, d, byNumber }) {
+  const row = (label, value) => (value ? `<div class="kv"><span>${label}</span><b>${value}</b></div>` : "");
+  const diff = (x) => {
+    if (!x.sched || !x.late) return "";
+    return ` <span class="${x.late > 0 ? "late" : "early"}">(${x.late > 0 ? "+" : "−"}${Math.abs(x.late)} min)</span>`;
+  };
+  const leg = (x, isArr) => {
+    if (!x) return `<section class="leg"><h4>${isArr ? "Llegada" : "Salida"}</h4><p class="none">${isArr ? "Sin llegada en las horas consultadas." : "Sin salida en las horas consultadas."}</p></section>`;
+    const done = isArr ? x.status === "Arrived" : x.status === "Departed";
+    const status = (isArr ? ARR_STATUS : DEP_STATUS)[x.status];
+    return `<section class="leg"><h4>${isArr ? "Llegada" : "Salida"}</h4>
+      ${row("Vuelo", esc(x.no) + (x.callSign ? ` <span class="m">· ${esc(x.callSign)}</span>` : ""))}
+      ${row(isArr ? "Origen" : "Destino", `${esc(x.otherCity)} (${esc(x.other)})`)}
+      ${row("Programada", x.sched ? esc(x.sched.hm || clockText(x.sched.ms)) : "")}
+      ${row(done ? "Real" : "Estimada", x.sched && x.t !== x.sched.ms ? esc(x.hm) + diff(x) : "")}
+      ${row("Puerta", esc(x.gate))}
+      ${isArr ? "" : row("Facturación", esc(x.desk))}
+      ${row("Terminal", esc(x.terminal))}
+      ${row("Estado", status ? esc(status) : "")}
+    </section>`;
+  };
+  const one = a || d;
+  const reg = (a && a.reg) || (d && d.reg);
+  const regFrom = (a && a.reg && a.regFrom) || (d && d.reg && d.regFrom);
+  const plannedGround = a && d && a.sched && d.sched ? Math.round((d.sched.ms - a.sched.ms) / 60000) : null;
+  const realGround = a && d ? Math.round((d.t - a.t) / 60000) : null;
+  const how = !(a && d) ? "Sin pareja" : byNumber ? "Por número de vuelo (sin matrícula que lo confirme)" : "Por matrícula";
+  return `<div class="legs">${leg(a, true)}${leg(d, false)}</div>
+    <div class="legs">
+      <section class="leg"><h4>Avión</h4>
+        ${row("Matrícula", reg ? esc(reg) + (regFrom ? ` <span class="m">· ${esc(regFrom === "FR24" ? "Flightradar24" : regFrom)}</span>` : "") : "Sin asignar")}
+        ${row("Modelo", esc((a && a.model) || one.model))}
+      </section>
+      <section class="leg"><h4>Escala</h4>
+        ${row("En tierra (programado)", plannedGround !== null ? fmtDur(plannedGround) : "")}
+        ${row("En tierra (real/estimado)", realGround !== null ? fmtDur(realGround) : "")}
+        ${row("Unión", how)}
+      </section>
+    </div>`;
 }
 
 function render() {
@@ -594,6 +668,12 @@ function init() {
   $("airportInput").addEventListener("change", (e) => setAirport(e.target.value));
   $("airportInput").addEventListener("keydown", (e) => { if (e.key === "Enter") setAirport(e.target.value); });
   $("refresh").addEventListener("click", load);
+  // Recordar qué tarjetas están desplegadas («toggle» no sube por el árbol: se escucha en captura).
+  $("list").addEventListener("toggle", (e) => {
+    const el = e.target;
+    if (!el.matches || !el.matches("details.card")) return;
+    if (el.open) state.open.add(el.dataset.key); else state.open.delete(el.dataset.key);
+  }, true);
   $("keyChange").addEventListener("click", () => showSetup($("setup").classList.contains("hidden")));
   $("keySave").addEventListener("click", () => {
     const k = $("keyInput").value.trim();
