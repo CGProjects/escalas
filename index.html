@@ -49,7 +49,11 @@
   main { flex: 1; padding-bottom: 24px; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 12px; }
   .card { background: var(--card); border: 1px solid var(--line-soft); border-radius: 16px; padding: 16px; display: block; align-self: start; }
-  .card > summary { list-style: none; cursor: pointer; display: flex; flex-direction: column; gap: 9px; }
+  .card > summary, .card > .body { display: flex; flex-direction: column; gap: 9px; }
+  .card > summary { list-style: none; cursor: pointer; }
+  .mid { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; }
+  .mid .bar { width: 100%; flex: none; }
+  .gt { font-size: 12.5px; font-weight: 600; color: var(--soft); white-space: nowrap; }
   .card > summary::-webkit-details-marker { display: none; }
   .card > summary:focus-visible { outline: 2px solid var(--sky); outline-offset: 6px; border-radius: 8px; }
   .chev { margin-left: auto; width: 10px; height: 10px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); transition: transform .15s; }
@@ -132,7 +136,7 @@
       <div id="clock">--:--</div>
     </div>
     <p id="summary" class="summary"></p>
-    <p class="hint">Solo vuelos de Ryanair, por hora programada de llegada. Pulsa una escala para ver el detalle. Cada una une una llegada con la siguiente salida del mismo avión (por matrícula o, si falta, por número de vuelo). Los vuelos sin pareja salen solos.</p>
+    <p class="hint">Solo vuelos de Ryanair, por hora programada de llegada. Cada una une una llegada con la siguiente salida del mismo avión (por matrícula o, si falta, por número de vuelo). Los vuelos sin pareja salen solos.</p>
   </div>
 </header>
 
@@ -161,7 +165,7 @@
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
     <button id="keyChange" class="btn" type="button">Clave API</button>
-    <span id="appVersion">v1.8 &middot; 13/12/2026 22:36</span>
+    <span id="appVersion">v1.9 &middot; 13/12/2026 22:43</span>
   </div>
 </footer>
 <script>
@@ -489,20 +493,26 @@ function cardHtml(turn, c, now) {
   const airlines = [a, d].filter(Boolean).filter((x, i, arr) => arr.findIndex((y) => y.alCode === x.alCode) === i);
   const airlineHtml = airlines.map((x) =>
     `<span class="al"><span class="al-code" style="background:${airlineColor(x.alCode)}">${esc(x.alCode)}</span>${esc(x.alName || x.alCode)}</span>`).join("");
-  const key = turnKey(turn);
-  return `<details class="card ${c.kind}${c.chip === "board" ? " board" : ""}" data-key="${esc(key)}"${state.open.has(key) ? " open" : ""}>
-    <summary>
-      <div class="airline">${airlineHtml}<span class="chev" aria-hidden="true"></span></div>
+  // Tiempo de escala programado (salida programada − llegada programada), en medio de la barra.
+  const planned = a && d && a.sched && d.sched ? Math.round((d.sched.ms - a.sched.ms) / 60000) : null;
+  const body = `
+      <div class="airline">${airlineHtml}</div>
       <div class="head"><h3 class="route">${esc(route)}</h3><span class="chip ${c.chip}">${esc(c.label)}</span></div>
       <div class="reg">${PLANE}<span>${reg ? `Matrícula <strong>${esc(reg)}</strong>` : "Matrícula sin asignar"}${model ? " · " + esc(model) : ""}</span></div>
       ${turn.byNumber ? `<div class="guess">Unida por nº de vuelo</div>` : ""}
       <div class="times">
         <div class="t">${side(a, true)}</div>
-        <div class="bar"><span style="width:${prog.toFixed(0)}%"></span></div>
+        <div class="mid">${planned !== null ? `<span class="gt" title="Tiempo de escala programado">${fmtDur(planned)}</span>` : ""}<div class="bar"><span style="width:${prog.toFixed(0)}%"></span></div></div>
         <div class="t r">${side(d, false)}</div>
-      </div>
-    </summary>
-    <div class="more">${detailsHtml(turn)}</div>
+      </div>`;
+  const cls = `card ${c.kind}${c.chip === "board" ? " board" : ""}`;
+  // Desplegable solo si hay algo que no esté ya en la tarjeta (de momento, nada).
+  const more = detailsHtml(turn);
+  if (!more) return `<article class="${cls}"><div class="body">${body}</div></article>`;
+  const key = turnKey(turn);
+  return `<details class="${cls}" data-key="${esc(key)}"${state.open.has(key) ? " open" : ""}>
+    <summary>${body}</summary>
+    <div class="more">${more}</div>
   </details>`;
 }
 
@@ -512,19 +522,10 @@ function turnKey({ a, d }) {
   return `${k(a)}|${k(d)}`;
 }
 
-// Lo que se ve al desplegar la tarjeta: solo horas (programada y real o estimada, con la diferencia en minutos).
-function detailsHtml({ a, d }) {
-  const row = (label, value) => `<div class="kv"><span>${label}</span><b>${value}</b></div>`;
-  const diff = (x) => (x.late ? ` <span class="${x.late > 0 ? "late" : "early"}">${x.late > 0 ? "+" : "−"}${Math.abs(x.late)}</span>` : "");
-  const leg = (x, isArr) => {
-    const title = `<h4>${isArr ? "Llegada" : "Salida"}</h4>`;
-    if (!x) return `<section class="leg">${title}<p class="none">—</p></section>`;
-    const done = isArr ? x.status === "Arrived" : x.status === "Departed";
-    const prog = x.sched ? esc(x.sched.hm || clockText(x.sched.ms)) : "—";
-    const real = x.sched && x.t !== x.sched.ms ? esc(x.hm) + diff(x) : `<span class="m">en hora</span>`;
-    return `<section class="leg">${title}${row("Programada", prog)}${row(done ? "Real" : "Estimada", real)}</section>`;
-  };
-  return `<div class="legs">${leg(a, true)}${leg(d, false)}</div>`;
+// Lo que se ve al desplegar la tarjeta. Vacío por ahora (lo anterior repetía las horas): sin contenido,
+// la tarjeta no es desplegable. Pendiente de que el usuario decida qué poner.
+function detailsHtml() {
+  return "";
 }
 
 function render() {
