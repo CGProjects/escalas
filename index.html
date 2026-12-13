@@ -60,6 +60,7 @@
   .path { font-size: 14px; color: var(--soft); line-height: 1.4; }
   .reg { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--soft); }
   .reg strong { color: var(--text); font-weight: 600; letter-spacing: .03em; }
+  .guess { align-self: flex-start; font-size: 12.5px; font-weight: 600; color: #fcd9a0; border: 1px dashed #7a5a24; border-radius: 6px; padding: 2px 8px; }
   .times { display: flex; align-items: center; gap: 12px; }
   .times .t { flex: none; display: flex; flex-direction: column; }
   .times .t.r { align-items: flex-end; text-align: right; }
@@ -143,7 +144,7 @@
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
     <button id="keyChange" class="btn" type="button">Clave API</button>
-    <span id="appVersion">v1.0 &middot; 13/12/2026 20:19</span>
+    <span id="appVersion">v1.0 &middot; 13/12/2026 20:31</span>
   </div>
 </footer>
 <script>
@@ -162,8 +163,24 @@ const AIRPORTS = {
   ACE: "Lanzarote", FUE: "Fuerteventura", SPC: "La Palma", SCQ: "Santiago", VGO: "Vigo", LCG: "A Coruña",
   OVD: "Asturias", SDR: "Santander", ZAZ: "Zaragoza", GRX: "Granada", XRY: "Jerez", MJV: "Murcia", RMU: "Murcia",
   VLL: "Valladolid", PNA: "Pamplona", EAS: "San Sebastián", VIT: "Vitoria", REU: "Reus", GRO: "Girona",
-  LIS: "Lisboa", OPO: "Oporto", FAO: "Faro"
+  LIS: "Lisboa", OPO: "Oporto", FAO: "Faro", MLN: "Melilla", LEI: "Almería", JCU: "Ceuta", BJZ: "Badajoz"
 };
+// Nombres en español de otros aeropuertos frecuentes (AeroDataBox a veces da el nombre en inglés).
+const CITY_ES = {
+  LHR: "Londres Heathrow", LGW: "Londres Gatwick", STN: "Londres Stansted", LTN: "Londres Luton", LCY: "Londres City",
+  MAN: "Mánchester", BHX: "Birmingham", BRS: "Bristol", EDI: "Edimburgo", GLA: "Glasgow", LPL: "Liverpool", EMA: "East Midlands",
+  DUB: "Dublín", ORK: "Cork", CDG: "París CDG", ORY: "París Orly", BVA: "París Beauvais", LYS: "Lyon", NTE: "Nantes",
+  BOD: "Burdeos", TLS: "Toulouse", MRS: "Marsella", NCE: "Niza", BSL: "Basilea", GVA: "Ginebra", ZRH: "Zúrich",
+  BRU: "Bruselas", CRL: "Charleroi", AMS: "Ámsterdam", EIN: "Eindhoven", RTM: "Róterdam", CGN: "Colonia", DUS: "Düsseldorf",
+  FRA: "Fráncfort", MUC: "Múnich", BER: "Berlín", HAM: "Hamburgo", STR: "Stuttgart", NUE: "Núremberg", VIE: "Viena",
+  FCO: "Roma", CIA: "Roma Ciampino", MXP: "Milán Malpensa", LIN: "Milán Linate", BGY: "Bérgamo", BLQ: "Bolonia",
+  NAP: "Nápoles", VCE: "Venecia", TSF: "Treviso", PSA: "Pisa", TRN: "Turín", BRI: "Bari", CTA: "Catania", PMO: "Palermo",
+  WAW: "Varsovia", WMI: "Varsovia Modlin", KRK: "Cracovia", WRO: "Breslavia", GDN: "Gdansk", POZ: "Poznan", KTW: "Katowice",
+  PRG: "Praga", BUD: "Budapest", OTP: "Bucarest", CPH: "Copenhague", ARN: "Estocolmo", OSL: "Oslo", HEL: "Helsinki",
+  ATH: "Atenas", IST: "Estambul", SAW: "Estambul Sabiha", RAK: "Marrakech", RBA: "Rabat", CMN: "Casablanca", TNG: "Tánger",
+  FEZ: "Fez", NDR: "Nador", ALG: "Argel", TUN: "Túnez", MLA: "Malta"
+};
+const cityName = (iata, apiName) => AIRPORTS[iata] || CITY_ES[iata] || apiName || iata || "";
 const NOT_FLOWN = ["EnRoute", "Approaching", "Delayed", "Diverted", "Canceled", "CanceledUncertain"];
 const NOT_GONE = ["Boarding", "GateClosed", "Delayed", "CheckIn", "Canceled", "CanceledUncertain"];
 const CANCELLED = ["Canceled", "CanceledUncertain"];
@@ -216,7 +233,7 @@ function timeOf(mv, name) {
 }
 
 function cleanReg(r) { return r ? String(r).toUpperCase().replace(/\s+/g, "") : ""; }
-function shortModel(m) { return m ? String(m).replace(/^(Airbus|Boeing|Embraer|Bombardier)\s+/i, "") : ""; }
+function shortModel(m) { return m ? String(m).replace(/^(Airbus|Boeing|Embraer|Bombardier)\s+/i, "").replace(/\s*\([^)]*\)\s*$/, "") : ""; }
 
 function normalize(f, dir) {
   const mv = f.movement || (dir === "arr" ? f.arrival : f.departure) || {};
@@ -229,7 +246,7 @@ function normalize(f, dir) {
   return {
     dir, no: String(f.number || "").replace(/\s+/g, ""), status: f.status || "Unknown",
     reg: cleanReg(f.aircraft && f.aircraft.reg), model: shortModel(f.aircraft && f.aircraft.model),
-    other: other.iata || other.icao || "···", otherCity: other.municipalityName || other.shortName || other.name || other.iata || "",
+    other: other.iata || other.icao || "···", otherCity: cityName(other.iata, other.municipalityName || other.shortName || other.name),
     gate: mv.gate || "", terminal: mv.terminal || "",
     t: best.ms, hm: best.hm || clockText(best.ms), sched, late: sched && rev ? Math.round((rev.ms - sched.ms) / 60000) : 0,
     off: best.off
@@ -259,7 +276,29 @@ function buildTurns(raw) {
   }
   // Salidas sin llegada en la ventana: solo la salida.
   for (const d of D) if (!used.has(d)) turns.push({ a: null, d });
-  return { turns };
+  return { turns: pairByNumber(turns) };
+}
+
+// Apoyo cuando falta la matrícula (AeroDataBox no la da en muchos vuelos): une una llegada y una salida
+// sueltas de la misma compañía, con el mismo aeropuerto de origen y destino, números de vuelo seguidos
+// (FR4348 → FR4349) y la salida como mucho 4 h después. Se marca como «unida por nº de vuelo».
+function pairByNumber(turns) {
+  const num = (no) => { const m = /^([A-Z0-9]{2})(\d+)$/.exec(no); return m ? { al: m[1], n: +m[2] } : null; };
+  const open = (x) => x && !CANCELLED.includes(x.status) && num(x.no);
+  const arrOnly = turns.filter((t) => !t.d && open(t.a)).sort((p, q) => p.a.t - q.a.t);
+  const depOnly = turns.filter((t) => !t.a && open(t.d));
+  const taken = new Set();
+  for (const ta of arrOnly) {
+    const a = ta.a, na = num(a.no);
+    const td = depOnly.filter((t) => {
+      if (taken.has(t)) return false;
+      const d = t.d, nd = num(d.no);
+      return nd.al === na.al && Math.abs(nd.n - na.n) === 1 && d.other === a.other &&
+        d.t > a.t && d.t - a.t <= 4 * 3600e3 && !(a.reg && d.reg && a.reg !== d.reg);
+    }).sort((p, q) => p.d.t - q.d.t)[0];
+    if (td) { taken.add(td); ta.d = td.d; ta.byNumber = true; }
+  }
+  return turns.filter((t) => !taken.has(t));
 }
 
 function parseOffset(s) {
@@ -320,7 +359,7 @@ function cardHtml(turn, c, now) {
   const where = a && d ? `${esc(a.otherCity)} → ${esc(base)} → ${esc(d.otherCity)}`
     : a ? `${esc(a.otherCity)} → ${esc(base)} · Solo llegada` : `${esc(base)} → ${esc(d.otherCity)} · Solo salida`;
   const path = [where].concat(gate ? [`Puerta ${esc(gate)}`] : []).join(" · ");
-  const reg = (a || d).reg;
+  const reg = (a && a.reg) || (d && d.reg);
   let prog = 0;
   if (c.kind === "done") prog = 100;
   else if (c.kind === "ground" && a && d) prog = Math.min(100, Math.max(0, (now - a.t) / (d.t - a.t) * 100));
@@ -334,6 +373,7 @@ function cardHtml(turn, c, now) {
     <div class="head"><h3 class="route">${esc(route)}</h3><span class="chip ${c.chip}">${esc(c.label)}</span></div>
     <div class="path">${path}</div>
     <div class="reg">${PLANE}<span>${reg ? `Matrícula <strong>${esc(reg)}</strong>` : "Matrícula sin asignar"}${model ? " · " + esc(model) : ""}</span></div>
+    ${turn.byNumber ? `<div class="guess">Unida por nº de vuelo</div>` : ""}
     <div class="times">
       <div class="t">${side(a, true)}</div>
       <div class="bar"><span style="width:${prog.toFixed(0)}%"></span></div>
