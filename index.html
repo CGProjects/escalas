@@ -54,14 +54,14 @@
   .card > summary:focus-visible { outline: 2px solid var(--sky); outline-offset: 6px; border-radius: 8px; }
   .chev { margin-left: auto; width: 10px; height: 10px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); transition: transform .15s; }
   .card[open] .chev { transform: rotate(-135deg); }
-  .more { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 12px; }
-  .legs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-  .leg h4 { margin: 0 0 6px; font-size: 12.5px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .07em; }
-  .kv { display: flex; flex-direction: column; margin-bottom: 6px; }
-  .kv span { font-size: 12px; color: var(--muted); }
-  .kv b { font-size: 14.5px; font-weight: 600; overflow-wrap: anywhere; }
+  .more { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+  .legs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+  .leg h4 { margin: 0 0 3px; font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .07em; }
+  .kv { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; line-height: 1.6; }
+  .kv span { color: var(--muted); }
+  .kv b { font-weight: 600; }
   .kv .m, .leg .none { color: var(--muted); font-weight: 400; }
-  .leg .none { margin: 0; font-size: 13.5px; }
+  .leg .none { margin: 0; font-size: 12.5px; }
   .early { color: #86efac; }
   .card.board { border-color: var(--amber); }
   .card.next { opacity: .85; }
@@ -161,7 +161,7 @@
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
     <button id="keyChange" class="btn" type="button">Clave API</button>
-    <span id="appVersion">v1.7 &middot; 13/12/2026 22:26</span>
+    <span id="appVersion">v1.8 &middot; 13/12/2026 22:36</span>
   </div>
 </footer>
 <script>
@@ -474,13 +474,8 @@ function airlineColor(code) {
 
 function cardHtml(turn, c, now) {
   const { a, d } = turn;
-  const base = AIRPORTS[state.airport] || state.airport;
   const route = `${a ? a.other : "···"} – ${d ? d.other : "···"}`;
-  const gate = (d && d.gate) || (a && a.gate);
   const model = (a && a.model) || (d && d.model);
-  const where = a && d ? `${esc(a.otherCity)} → ${esc(base)} → ${esc(d.otherCity)}`
-    : a ? `${esc(a.otherCity)} → ${esc(base)} · Solo llegada` : `${esc(base)} → ${esc(d.otherCity)} · Solo salida`;
-  const path = [where].concat(gate ? [`Puerta ${esc(gate)}`] : []).join(" · ");
   const reg = (a && a.reg) || (d && d.reg);
   let prog = 0;
   if (c.kind === "done") prog = 100;
@@ -507,10 +502,7 @@ function cardHtml(turn, c, now) {
         <div class="t r">${side(d, false)}</div>
       </div>
     </summary>
-    <div class="more">
-      <div class="path">${path}</div>
-      ${detailsHtml(turn)}
-    </div>
+    <div class="more">${detailsHtml(turn)}</div>
   </details>`;
 }
 
@@ -520,50 +512,19 @@ function turnKey({ a, d }) {
   return `${k(a)}|${k(d)}`;
 }
 
-const ARR_STATUS = { Expected: "Programado", EnRoute: "En vuelo", Approaching: "Aproximando", Arrived: "Aterrizado",
-  Delayed: "Retrasado", Diverted: "Desviado", Canceled: "Cancelado", CanceledUncertain: "Posible cancelación" };
-const DEP_STATUS = { Departed: "Despegado", Delayed: "Retrasado", Canceled: "Cancelado", CanceledUncertain: "Posible cancelación" };
-
-// Lo que se ve al desplegar la tarjeta.
-function detailsHtml({ a, d, byNumber }) {
-  const row = (label, value) => (value ? `<div class="kv"><span>${label}</span><b>${value}</b></div>` : "");
-  const diff = (x) => {
-    if (!x.sched || !x.late) return "";
-    return ` <span class="${x.late > 0 ? "late" : "early"}">(${x.late > 0 ? "+" : "−"}${Math.abs(x.late)} min)</span>`;
-  };
+// Lo que se ve al desplegar la tarjeta: solo horas (programada y real o estimada, con la diferencia en minutos).
+function detailsHtml({ a, d }) {
+  const row = (label, value) => `<div class="kv"><span>${label}</span><b>${value}</b></div>`;
+  const diff = (x) => (x.late ? ` <span class="${x.late > 0 ? "late" : "early"}">${x.late > 0 ? "+" : "−"}${Math.abs(x.late)}</span>` : "");
   const leg = (x, isArr) => {
-    if (!x) return `<section class="leg"><h4>${isArr ? "Llegada" : "Salida"}</h4><p class="none">${isArr ? "Sin llegada en las horas consultadas." : "Sin salida en las horas consultadas."}</p></section>`;
+    const title = `<h4>${isArr ? "Llegada" : "Salida"}</h4>`;
+    if (!x) return `<section class="leg">${title}<p class="none">—</p></section>`;
     const done = isArr ? x.status === "Arrived" : x.status === "Departed";
-    const status = (isArr ? ARR_STATUS : DEP_STATUS)[x.status];
-    return `<section class="leg"><h4>${isArr ? "Llegada" : "Salida"}</h4>
-      ${row("Vuelo", esc(x.no) + (x.callSign ? ` <span class="m">· ${esc(x.callSign)}</span>` : ""))}
-      ${row(isArr ? "Origen" : "Destino", `${esc(x.otherCity)} (${esc(x.other)})`)}
-      ${row("Programada", x.sched ? esc(x.sched.hm || clockText(x.sched.ms)) : "")}
-      ${row(done ? "Real" : "Estimada", x.sched && x.t !== x.sched.ms ? esc(x.hm) + diff(x) : "")}
-      ${row("Puerta", esc(x.gate))}
-      ${isArr ? "" : row("Facturación", esc(x.desk))}
-      ${row("Terminal", esc(x.terminal))}
-      ${row("Estado", status ? esc(status) : "")}
-    </section>`;
+    const prog = x.sched ? esc(x.sched.hm || clockText(x.sched.ms)) : "—";
+    const real = x.sched && x.t !== x.sched.ms ? esc(x.hm) + diff(x) : `<span class="m">en hora</span>`;
+    return `<section class="leg">${title}${row("Programada", prog)}${row(done ? "Real" : "Estimada", real)}</section>`;
   };
-  const one = a || d;
-  const reg = (a && a.reg) || (d && d.reg);
-  const regFrom = (a && a.reg && a.regFrom) || (d && d.reg && d.regFrom);
-  const plannedGround = a && d && a.sched && d.sched ? Math.round((d.sched.ms - a.sched.ms) / 60000) : null;
-  const realGround = a && d ? Math.round((d.t - a.t) / 60000) : null;
-  const how = !(a && d) ? "Sin pareja" : byNumber ? "Por número de vuelo (sin matrícula que lo confirme)" : "Por matrícula";
-  return `<div class="legs">${leg(a, true)}${leg(d, false)}</div>
-    <div class="legs">
-      <section class="leg"><h4>Avión</h4>
-        ${row("Matrícula", reg ? esc(reg) + (regFrom ? ` <span class="m">· ${esc(regFrom === "FR24" ? "Flightradar24" : regFrom)}</span>` : "") : "Sin asignar")}
-        ${row("Modelo", esc((a && a.model) || one.model))}
-      </section>
-      <section class="leg"><h4>Escala</h4>
-        ${row("En tierra (programado)", plannedGround !== null ? fmtDur(plannedGround) : "")}
-        ${row("En tierra (real/estimado)", realGround !== null ? fmtDur(realGround) : "")}
-        ${row("Unión", how)}
-      </section>
-    </div>`;
+  return `<div class="legs">${leg(a, true)}${leg(d, false)}</div>`;
 }
 
 function render() {
