@@ -118,7 +118,7 @@
       <div id="clock">--:--</div>
     </div>
     <p id="summary" class="summary"></p>
-    <p class="hint">Todas las escalas del aeropuerto por orden de hora. Cada una une una llegada con la siguiente salida del mismo avión (por matrícula o, si falta, por número de vuelo). Los vuelos sin pareja salen solos.</p>
+    <p class="hint">Todas las escalas del aeropuerto por hora programada de llegada. Cada una une una llegada con la siguiente salida del mismo avión (por matrícula o, si falta, por número de vuelo). Los vuelos sin pareja salen solos.</p>
   </div>
 </header>
 
@@ -143,7 +143,7 @@
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
     <button id="keyChange" class="btn" type="button">Clave API</button>
-    <span id="appVersion">v1.4 &middot; 13/12/2026 21:21</span>
+    <span id="appVersion">v1.5 &middot; 13/12/2026 21:30</span>
   </div>
 </footer>
 <script>
@@ -406,8 +406,10 @@ function render() {
 
   if (!state.data) { $("summary").textContent = ""; if (!state.loading) list.innerHTML = ""; return; }
 
-  // Un solo listado con todas las escalas, por orden de hora (la llegada, o la salida si no hay llegada).
-  const all = state.data.turns.map((t) => ({ t, c: classify(t, now), at: t.a ? t.a.t : t.d.t })).sort((p, q) => p.at - q.at);
+  // Un solo listado con todas las escalas, por hora PROGRAMADA de llegada (o de salida si no hay llegada).
+  // Los retrasos no cambian el orden: se ven en rojo en la tarjeta.
+  const planned = (x) => (x.sched ? x.sched.ms : x.t);
+  const all = state.data.turns.map((t) => ({ t, c: classify(t, now), at: planned(t.a || t.d) })).sort((p, q) => p.at - q.at);
   const count = (k) => all.filter((x) => x.c.kind === k).length;
   $("summary").textContent = `${all.length} escalas · ${count("ground")} en tierra · ${count("next")} próximas · ${count("done")} hechas`;
   // La línea «Ahora» va antes de la primera escala que todavía no ha empezado.
