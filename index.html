@@ -169,7 +169,7 @@
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
     <button id="keyChange" class="btn" type="button">Clave API</button>
-    <span id="appVersion">v1.12 &middot; 13/12/2026 23:15</span>
+    <span id="appVersion">v1.13 &middot; 13/12/2026 23:20</span>
   </div>
 </footer>
 <script>
@@ -489,8 +489,9 @@ function classify(turn, now) {
   }
   // En tierra
   // (El estado de embarque de la API no se muestra: solo el tiempo en tierra o lo que falta para salir.)
-  let chip = "ground", label = a ? `En tierra · ${fmtDur(min(now - a.t))}` : "En tierra";
-  if (d && d.t - now <= 20 * 60000) { chip = "board"; label = `Sale en ${min(d.t - now)} min`; }
+  // En tierra siempre en amarillo (etiqueta, barra y marco); solo cambia el texto a «Sale en N min» a 20 min.
+  const chip = "board"; let label = a ? `En tierra · ${fmtDur(min(now - a.t))}` : "En tierra";
+  if (d && d.t - now <= 20 * 60000) label = `Sale en ${min(d.t - now)} min`;
   return { kind: "ground", chip, label, sort: d ? d.t : Infinity };
 }
 
