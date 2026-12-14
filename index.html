@@ -294,7 +294,7 @@
   <div class="wrap">
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
-    <span id="appVersion">v1.60 &middot; 15/12/2026 00:19</span>
+    <span id="appVersion">v1.61 &middot; 15/12/2026 00:32</span>
   </div>
 </footer>
 <div id="gridModal" class="modal hidden"></div>
@@ -1341,8 +1341,11 @@ async function readGridPhoto(file, onStep) {
     const crop = document.createElement("canvas");
     crop.width = c.width; crop.height = bottom - top;
     crop.getContext("2d").drawImage(c, 0, top, c.width, crop.height, 0, 0, c.width, crop.height);
-    pass = 2; onStep("Leyendo la parrilla (2/2)…");
-    return ocrWords((await worker.recognize(crop, {}, { blocks: true })).data);
+    pass = 2; onStep("Leyendo la parrilla (2/3)…");
+    const words = ocrWords((await worker.recognize(crop, {}, { blocks: true })).data);
+    pass = 3; onStep("Leyendo grupos y stands (3/3)…");
+    try { words.cells = await readGridCells(worker, crop, words); } catch (e) { words.cells = []; } // sin esto, como antes
+    return words;
   } finally {
     worker.terminate();
   }
@@ -1350,8 +1353,83 @@ async function readGridPhoto(file, onStep) {
 
 // Convierte las palabras del OCR (texto + posición) en filas: matrícula, llegada, salida, stand y grupo.
 // known = { arr: [...], dep: [...] }: los vuelos del día según las APIs, para corregir lo mal leído.
+// v1.61: 3.ª pasada, casilla a casilla (grupo, stand de salida y vuelos que falten). Leídas sueltas, ampliadas
+// y en blanco y negro, se leen mucho mejor que en la foto entera (p. ej. los grupos M1/T3 de la parte de abajo).
+async function readGridCells(worker, crop, words) {
+  const med = (a) => { const v = a.slice().sort((p, q) => p - q); return v[Math.floor(v.length / 2)]; };
+  const isFl = (t) => /^[[|(]*[FEP]R[0-9A-Z]{3,4}/i.test(t), isReg = (t) => /^(E[I1lL]|9H|SP)-/i.test(t);
+  const regs = words.filter((w) => isReg(w.t));
+  const H = med((regs.length ? regs : words).map((w) => w.h)) || 20;
+  // Filas: por matrícula o por vuelo.
+  const ys = [];
+  for (const w of words.filter((w) => isReg(w.t) || isFl(w.t)).sort((a, b) => a.y - b.y))
+    if (!ys.some((y) => Math.abs(y - w.y) < H * 0.6)) ys.push(w.y);
+  // Columnas: por la cabecera y, si no, por lo ya leído.
+  const hdrG = words.find((w) => /^GRUP/i.test(w.t));
+  const gTok = words.filter((w) => /^[TM][1-5]$/.test(w.t));
+  const gx = hdrG ? hdrG.x : gTok.length >= 3 ? med(gTok.map((w) => w.x)) - 0.6 * H : null;
+  const hdrS = words.filter((w) => /^STAND$/i.test(w.t)).sort((a, b) => b.x - a.x)[0];
+  const sx = hdrS && (!gx || hdrS.x < gx) ? hdrS.x : null;
+  const fx = words.filter((w) => isFl(w.t)).map((w) => w.x).sort((a, b) => a - b);
+  let gap = 0, split = null;
+  for (let i = 1; i < fx.length; i++) if (fx[i] - fx[i - 1] > gap) { gap = fx[i] - fx[i - 1]; split = (fx[i] + fx[i - 1]) / 2; }
+  const xin = split !== null && gap > 4 * H ? med(fx.filter((x) => x < split)) : null, xout = split !== null && gap > 4 * H ? med(fx.filter((x) => x > split)) : null;
+  const rx = regs.length >= 3 ? med(regs.map((w) => w.x)) : null;
+  const cell = async (x0, x1, y, wl, k, thr) => {
+    x0 = Math.max(0, Math.round(x0)); x1 = Math.min(crop.width, Math.round(x1));
+    const h = Math.round(H * 2), y0 = Math.round(y - h / 2);
+    if (x1 - x0 < 8) return "";
+    const c = document.createElement("canvas"); c.width = (x1 - x0) * k; c.height = h * k;
+    const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(crop, x0, y0, x1 - x0, h, 0, 0, c.width, c.height);
+    if (thr) {
+      const d = g.getImageData(0, 0, c.width, c.height), q = d.data; let sum = 0;
+      for (let i = 0; i < q.length; i += 4) sum += q[i];
+      const cut = (sum / (q.length / 4)) * 0.75;
+      for (let i = 0; i < q.length; i += 4) { const v = q[i] < cut ? 0 : 255; q[i] = q[i + 1] = q[i + 2] = v; }
+      g.putImageData(d, 0, 0);
+    }
+    await worker.setParameters({ tessedit_pageseg_mode: "7", tessedit_char_whitelist: wl });
+    return (await worker.recognize(c)).data.text.replace(/\s+/g, "").toUpperCase();
+  };
+  const cells = [];
+  try {
+    for (const y of ys) {
+      const o = { y };
+      if (gx !== null) {
+        for (const thr of [true, false]) {
+          let v = await cell(gx + 0.2 * H, gx + 2.6 * H, y, "TM12345", 4, thr);
+          if (/^1[1-5]$/.test(v)) v = "T" + v[1]; // la T a veces sale como 1
+          if (/^[TM][1-5]$/.test(v)) { o.group = v; break; }
+        }
+      }
+      if (sx !== null) {
+        let v = await cell(sx - 1.3 * H, (gx !== null ? gx : sx + 6 * H) - 1.3 * H, y, "ABCDEFGHJKLMNPQRSTUVWXYZ0123456789/", 3, true);
+        v = v.replace(/^(\d{1,2})([A-Z]\d{1,2})$/, "$1/$2"); // 2A4 → 2/A4
+        // F7, R18, 13, 2/A4… (un número suelto de una cifra suele ser una raya de la tabla: no vale)
+        if (/^([A-Z]\d{1,2}|\d{2}|\d{1,2}\/[A-Z]\d{1,2})$/.test(v)) o.stand = v;
+      }
+      // Matrícula, solo si en esa fila no se leyó.
+      if (rx !== null && !regs.some((w) => Math.abs(w.y - y) < H * 0.6)) {
+        let v = await cell(rx - 0.5 * H, rx + 5 * H, y, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-", 3, true);
+        v = v.replace(/^(EI|9H|SP)-?([A-Z]{3})$/, "$1-$2");
+        if (/^(EI|9H|SP)-[A-Z]{3}$/.test(v)) o.reg = v;
+      }
+      for (const [k, x] of [["fin", xin], ["fout", xout]]) if (x !== null) {
+        const v = await cell(x - H, x + 6 * H, y, "FR0123456789", 3, true);
+        if (/^FR\d{2,4}$/.test(v)) o[k] = v;
+      }
+      cells.push(o);
+    }
+  } finally {
+    await worker.setParameters({ tessedit_char_whitelist: "" });
+  }
+  return cells;
+}
+
 function parseGrid(words, known) {
-  const clean = (t) => t.toUpperCase().replace(/[[\]|{}()_'"“”‘’.,;~—=]/g, "").trim();
+  // «l» minúscula en una tabla en mayúsculas: es una I (EI-lJS → EI-IJS).
+  const clean = (t) => t.replace(/l/g, "I").toUpperCase().replace(/[[\]|{}()_'"“”‘’.,;~—=]/g, "").trim();
   const digits = (s) => s.replace(/[SZ]/g, (c) => ({ S: "5", Z: "2" })[c]).replace(/[OQD]/g, "0").replace(/[IL!]/g, "1").replace(/B/g, "8").replace(/G/g, "6");
   const median = (a) => { const s = a.slice().sort((p, q) => p - q); return s[Math.floor(s.length / 2)]; };
   const H = median(words.map((w) => w.h)) || 20;
@@ -1383,7 +1461,15 @@ function parseGrid(words, known) {
       else if (!r.stand && (v = asStand(w.u))) r.stand = v;
       else if (!r.group && (v = asGroup(w.u))) r.group = v;
     }
-    if (r.fl.length) rows.push(r);
+    // Casillas leídas una a una (v1.61): el grupo leído así manda; stand y vuelos, solo si faltan.
+    const c = (words.cells || []).find((c) => Math.abs(c.y - l.y) < H * 0.6);
+    if (c) {
+      if (c.group) r.group = c.group;
+      if (!r.stand && c.stand) r.stand = c.stand;
+      if (!r.reg && c.reg) r.reg = c.reg;
+      r.cin = c.fin; r.cout = c.fout;
+    }
+    if (r.fl.length || (r.reg && (r.cin || r.cout))) rows.push(r);
   }
   // 3. ¿Llegada o salida? La columna (las dos columnas de vuelos se separan por el mayor hueco) y la lista del día.
   const xs = rows.flatMap((r) => r.fl.map((f) => f.x)).sort((a, b) => a - b);
@@ -1397,6 +1483,9 @@ function parseGrid(words, known) {
   };
   return rows.map((r) => {
     const o = { reg: r.reg, in: "", out: "", stand: r.stand, group: r.group };
+    // Vuelos de las casillas (v1.61): si la lectura normal no dio nada en esa columna.
+    if (r.cin && !r.fl.some((f) => f.x < split)) r.fl.push({ no: r.cin, x: split - 1 });
+    if (r.cout && !r.fl.some((f) => f.x >= split)) r.fl.push({ no: r.cout, x: split + 1 });
     for (const f of r.fl) {
       const side = f.x < split ? "in" : "out", a = fix(f.no, arrSet), d = fix(f.no, depSet);
       if (side === "in" && a && !o.in) o.in = a;
