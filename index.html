@@ -182,7 +182,7 @@
   <div class="wrap">
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
-    <span id="appVersion">v1.30 &middot; 14/12/2026 14:24</span>
+    <span id="appVersion">v1.31 &middot; 14/12/2026 14:57</span>
   </div>
 </footer>
 <script>
@@ -490,10 +490,10 @@ async function addRegsFromFR24(flights, onStep) {
   }
 
   const ok = (x) => /^[A-Z0-9]{2}\d+$/.test(x.no) && !CANCELLED.includes(x.status);
-  // 0) Previsión por días anteriores para las salidas sueltas que aún no han salido y que puede hacer un
+  // 0) Previsión por días anteriores para las salidas sueltas (también las ya salidas: si no, al recargar se separan) que puede hacer un
   //    avión que llega hoy (después de la primera llegada del día). Una vez por vuelo y día.
   const firstArr = Math.min(...flights.arr.map((x) => x.t));
-  const loose = buildTurns(flights).turns.filter((t) => !t.a && t.d && ok(t.d) && !t.d.reg && !hasLeft(t.d, now) &&
+  const loose = buildTurns(flights).turns.filter((t) => !t.a && t.d && ok(t.d) && !t.d.reg &&
     t.d.t0 > firstArr + MIN_TURN && !(t.d.no in state.forecast)).map((t) => t.d.no);
   for (let i = 0; i < loose.length; i += 15) {
     const part = loose.slice(i, i + 15);
