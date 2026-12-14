@@ -203,6 +203,9 @@
     .tile b { font-size: 22px; }
     .moves .go { padding: 6px 10px; }
   }
+  .tabs { display: flex; gap: 6px; margin-top: 14px; }
+  .tabs button { flex: 1; height: 42px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--muted); font-weight: 600; font-size: 15px; }
+  .tabs button[aria-selected="true"] { background: var(--sky); border-color: var(--sky); color: var(--sky-ink); }
 </style>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -220,9 +223,13 @@
     <div class="top">
       <div>
         <div class="airport"><span class="ap-code">SVQ</span><span id="airportName">Sevilla</span></div>
-        <h1>Escalas de hoy</h1>
+        <h1 id="title">Escalas de hoy</h1>
       </div>
       <div id="clock">--:--</div>
+    </div>
+    <div id="dayTabs" class="tabs hidden" role="tablist" aria-label="Día">
+      <button type="button" role="tab" data-day="hoy" aria-selected="true">Hoy</button>
+      <button type="button" role="tab" data-day="manana" aria-selected="false">Mañana</button>
     </div>
     <p id="summary" class="summary"></p>
     <p class="hint">Aeropuerto de Sevilla. Solo vuelos de Ryanair, por hora programada de salida. Cada una une una llegada con la siguiente salida del mismo avión (por matrícula o, si falta, por número de vuelo). Los vuelos sin pareja salen solos.</p>
@@ -249,7 +256,7 @@
   <div class="wrap">
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
-    <span id="appVersion">v1.51 &middot; 14/12/2026 22:33</span>
+    <span id="appVersion">v1.52 &middot; 14/12/2026 22:38</span>
   </div>
 </footer>
 <div id="gridModal" class="modal hidden"></div>
@@ -317,12 +324,20 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const pad = (n) => String(n).padStart(2, "0");
 
 // v1.51: solo hay «Modo parrilla». Sin parrilla de hoy, todo sale como antes (previsión por días anteriores).
-let state = { mode: "parrilla", grid: null, review: null, forecast: {}, airport: "SVQ", q: "", scrollToNow: false, open: new Set(), data: null, loadedAt: null, offsetMin: null, loading: false, error: "" };
+// Día siguiente (v1.52): desde las 22:30 (hora de Madrid) hasta las 05:00 se puede ver «Mañana».
+function nextOpen(ms = Date.now()) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Madrid", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+    .formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
+  const m = +p.hour * 60 + +p.minute;
+  return m >= 22 * 60 + 30 || m < 5 * 60;
+}
+const dayQ = () => (state.day === "manana" ? "&dia=manana" : "");
+let state = { mode: "parrilla", day: "hoy", grid: null, review: null, forecast: {}, airport: "SVQ", q: "", scrollToNow: false, open: new Set(), data: null, loadedAt: null, offsetMin: null, loading: false, error: "" };
 
 // ---------- Datos de la API ----------
 
 async function fetchFlights(code) {
-  const res = await fetch(`${WORKER}/vuelos?ap=${code}`);
+  const res = await fetch(`${WORKER}/vuelos?ap=${code}${dayQ()}`);
   if (res.status === 204) return { arrivals: [], departures: [] };
   if (!res.ok) {
     let detail = "";
@@ -599,14 +614,15 @@ async function addRegsFromFR24(flights, onStep) {
   const firstArr = Math.min(...flights.arr.map((x) => x.t));
   // En «Modo parrilla» (v1.49) no se pide para las salidas que trae la parrilla de hoy: ahorra consultas.
   const looseTurns = buildTurns(flights).turns;
+  const fc = state.forecast;
   const loose = looseTurns.filter((t) => !t.a && t.d && ok(t.d) && !t.d.reg && !gridRowOf(t.d, "out") &&
     t.d.t0 > firstArr + MIN_TURN && !(t.d.no in state.forecast)).map((t) => t.d.no);
   for (let i = 0; i < loose.length; i += 15) {
     const part = loose.slice(i, i + 15);
-    const res = await fetch(`${WORKER}/prevision?flights=${part.join(",")}`);
+    const res = await fetch(`${WORKER}/prevision?flights=${part.join(",")}${dayQ()}`);
     if (!res.ok) break; // sin previsión no pasa nada: se sigue con lo demás
     const j = await res.json();
-    for (const no of part) state.forecast[no] = j[no] || null;
+    for (const no of part) fc[no] = j[no] || null; // fc: la de este día (aunque se cambie a «Mañana» mientras tanto)
     if (onStep) onStep(step, step + 1);
   }
   // 1) Llegadas que llegan en 4 h o menos: su matrícula real y si ya vienen volando (AeroDataBox no lo
@@ -991,6 +1007,12 @@ function turnText({ a, d, grid }) {
 function render() {
   const now = Date.now();
   $("clock").textContent = clockText(now);
+  // Hoy / Mañana: solo de 22:30 a 05:00. A las 05:00 se vuelve solo a «Hoy».
+  const open = nextOpen(now);
+  if (!open && state.day === "manana" && !state.loading) { setDay("hoy"); return; }
+  $("dayTabs").classList.toggle("hidden", !open);
+  for (const b of document.querySelectorAll("[data-day]")) b.setAttribute("aria-selected", String(b.dataset.day === state.day));
+  $("title").textContent = state.day === "manana" ? "Escalas de mañana" : "Escalas de hoy";
   const bar = $("gridBar");
   if (state.mode === "parrilla") { if (!bar.querySelector("#gridFile") || bar.dataset.v !== gridBarKey()) { bar.innerHTML = gridBarHtml(); bar.dataset.v = gridBarKey(); } bar.classList.remove("hidden"); }
   else bar.classList.add("hidden");
@@ -1092,12 +1114,12 @@ function goToTurn(key) {
 async function load() {
   if (!/^[A-Z]{3}$/.test(state.airport)) { render(); return; }
   state.loading = true; state.error = ""; render();
-  const code = state.airport;
-  const today = new Date().toDateString();
+  const code = state.airport, day = state.day;
+  const today = new Date().toDateString() + state.day; // hoy y mañana tienen los mismos nº de vuelo
   if (state.forecastDay !== today) { state.forecast = {}; state.forecastDay = today; } // la previsión es de cada día
   try {
     const [raw, grid] = await Promise.all([fetchFlights(code), fetchGrid(code).catch(() => state.grid)]);
-    if (code !== state.airport) return;
+    if (code !== state.airport || day !== state.day) return;
     state.grid = grid; // se cambió de aeropuerto mientras cargaba
     const flights = normalizeAll(raw);
     state.frNote = "";
@@ -1107,10 +1129,10 @@ async function load() {
     state.scrollToNow = true;
     enrichFromFR24(code, flights); // por detrás: la lista ya se ve
   } catch (e) {
-    if (code !== state.airport) return;
+    if (code !== state.airport || day !== state.day) return;
     state.error = e instanceof TypeError ? "No se ha podido conectar con el servidor de vuelos. Comprueba la conexión." : e.message;
   } finally {
-    if (code === state.airport) { state.loading = false; render(); }
+    if (code === state.airport && day === state.day) { state.loading = false; render(); }
   }
 }
 
@@ -1148,7 +1170,7 @@ const TESS_URL = "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract
 const GRID_CODE_STORE = "escalas.gridCode";
 
 async function fetchGrid(code) {
-  const res = await fetch(`${WORKER}/parrilla?ap=${code}`);
+  const res = await fetch(`${WORKER}/parrilla?ap=${code}${dayQ()}`);
   if (!res.ok) throw new Error(`Parrilla: error ${res.status}`);
   return res.json();
 }
@@ -1165,7 +1187,7 @@ function gridBarHtml() {
   const g = state.grid, n = g && g.rows ? g.rows.length : 0;
   const when = g && g.savedAt ? clockText(Date.parse(g.savedAt)) : "";
   return `<div class="gridbar">
-    <span class="grow">${n ? `Parrilla de hoy: <b>${n}</b> filas · última subida a las ${esc(when)}` : "Aún no hay parrilla de hoy. Sin ella, las escalas se unen con la previsión por días anteriores."}</span>
+    <span class="grow">${n ? `Parrilla de ${state.day === "manana" ? "mañana" : "hoy"}: <b>${n}</b> filas · última subida a las ${esc(when)}` : `Aún no hay parrilla de ${state.day === "manana" ? "mañana" : "hoy"}. Sin ella, las escalas se unen con la previsión por días anteriores.`}</span>
     <button type="button" class="btn primary" data-grid="photo">Subir foto</button>
     ${n ? `<button type="button" class="btn" data-grid="edit">Editar</button>` : ""}
     <input type="file" id="gridFile" accept="image/*" class="hidden">
@@ -1383,7 +1405,7 @@ async function saveGrid(btn) {
   btn.disabled = true; msg.textContent = "Guardando…";
   try {
     const rows = state.review.rows.filter((r) => r.in || r.out);
-    const res = await fetch(`${WORKER}/parrilla?ap=${state.airport}`, {
+    const res = await fetch(`${WORKER}/parrilla?ap=${state.airport}${dayQ()}`, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ code, rows, replace: state.review.replace })
     });
@@ -1416,7 +1438,14 @@ async function onGridPhoto(file) {
 }
 
 // La barra solo se repinta si cambia la parrilla (así no se pierde la foto elegida mientras se lee).
-function gridBarKey() { const g = state.grid; return g ? `${(g.rows || []).length}|${g.savedAt}` : "-"; }
+function gridBarKey() { const g = state.grid; return state.day + (g ? `${(g.rows || []).length}|${g.savedAt}` : "-"); }
+
+// Hoy / Mañana (v1.52). Al cambiar se vacía todo y se vuelve a cargar.
+function setDay(day) {
+  if (day === state.day || (day === "manana" && !nextOpen())) return;
+  state.day = day; state.data = null; state.flights = null; state.grid = null; state.open = new Set();
+  load();
+}
 
 function init() {
   const search = $("search"), clear = $("searchClear");
@@ -1424,6 +1453,7 @@ function init() {
   search.addEventListener("input", () => setQ(search.value));
   clear.addEventListener("click", () => { search.value = ""; setQ(""); search.focus(); });
   $("refresh").addEventListener("click", load);
+  for (const b of document.querySelectorAll("[data-day]")) b.addEventListener("click", () => setDay(b.dataset.day));
   $("gridBar").addEventListener("click", (e) => {
     const b = e.target.closest("[data-grid]");
     if (!b) return;
