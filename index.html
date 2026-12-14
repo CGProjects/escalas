@@ -196,14 +196,21 @@
   @media (min-width: 1180px) {
     .wrap { max-width: none; padding: 0 28px; }
     .layout { display: grid; grid-template-columns: minmax(0, 1fr) clamp(380px, 30vw, 560px); gap: 28px; align-items: start; }
-    .dash { display: block; position: sticky; top: 12px; }
+    .dash { display: block; position: sticky; top: calc(var(--stick, 0px) + 12px); }
     .dash .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .dash h3 { margin-top: 14px; }
     .tile { padding: 8px 12px; }
     .tile b { font-size: 22px; }
     .moves .go { padding: 6px 10px; }
   }
-  .tabs { display: flex; gap: 6px; margin-top: 14px; }
+  .tabs { display: flex; gap: 6px; margin-bottom: 8px; }
+  html { scroll-padding-top: calc(var(--stick, 0px) + 8px); }
+  .stick { position: sticky; top: 0; z-index: 20; background: var(--bg); padding: 8px 0 10px; border-bottom: 1px solid var(--line-soft); margin-bottom: 12px; }
+  .stick .search { margin: 0; }
+  .groups { display: flex; gap: 6px; margin-top: 8px; overflow-x: auto; scrollbar-width: none; }
+  .groups::-webkit-scrollbar { display: none; }
+  .groups button { flex: 0 0 auto; height: 34px; padding: 0 14px; border-radius: 17px; border: 1px solid var(--line); background: var(--card); color: var(--soft); font-weight: 600; font-size: 14px; }
+  .groups button[aria-pressed="true"] { background: var(--sky); border-color: var(--sky); color: var(--sky-ink); }
   .tabs button { flex: 1; height: 42px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--muted); font-weight: 600; font-size: 15px; }
   .tabs button[aria-selected="true"] { background: var(--sky); border-color: var(--sky); color: var(--sky-ink); }
 </style>
@@ -227,19 +234,24 @@
       </div>
       <div id="clock">--:--</div>
     </div>
+    <p id="summary" class="summary"></p>
+  </div>
+</header>
+<!-- v1.58: menús fijos arriba al bajar -->
+<div id="stick" class="stick">
+  <div class="wrap">
     <div id="dayTabs" class="tabs hidden" role="tablist" aria-label="Día">
       <button type="button" role="tab" data-day="hoy" aria-selected="true">Hoy</button>
       <button type="button" role="tab" data-day="manana" aria-selected="false">Mañana</button>
     </div>
-    <p id="summary" class="summary"></p>
-    <p class="hint">Aeropuerto de Sevilla. Solo vuelos de Ryanair, por hora programada de salida. Cada una une una llegada con la siguiente salida del mismo avión (por matrícula o, si falta, por número de vuelo). Los vuelos sin pareja salen solos.</p>
     <div class="search">
       <label for="search" class="sr">Buscar</label>
       <input id="search" type="search" autocomplete="off" spellcheck="false" placeholder="Buscar matrícula, vuelo, origen o destino">
       <button id="searchClear" class="hidden" type="button" aria-label="Borrar búsqueda">✕</button>
     </div>
+    <div id="groups" class="groups hidden" role="group" aria-label="Filtrar por grupo"></div>
   </div>
-</header>
+</div>
 
 <main>
   <div class="wrap">
@@ -256,7 +268,7 @@
   <div class="wrap">
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
-    <span id="appVersion">v1.57 &middot; 14/12/2026 23:12</span>
+    <span id="appVersion">v1.58 &middot; 14/12/2026 23:51</span>
   </div>
 </footer>
 <div id="gridModal" class="modal hidden"></div>
@@ -331,6 +343,10 @@ function nextOpen(ms = Date.now()) {
   const m = +p.hour * 60 + +p.minute;
   return m >= 22 * 60 + 30 || m < 5 * 60;
 }
+// Filtro por grupo de la parrilla (v1.58); se recuerda en el móvil.
+const GROUP_STORE = "escalas.group";
+const gridGroups = () => [...new Set(((state.grid && state.grid.rows) || []).map((r) => r.group).filter(Boolean))]
+  .sort((a, b) => a.localeCompare(b, "es", { numeric: true }));
 const dayQ = () => (state.day === "manana" ? "&dia=manana" : "");
 let state = { mode: "parrilla", day: "hoy", grid: null, review: null, forecast: {}, airport: "SVQ", q: "", scrollToNow: false, open: new Set(), data: null, loadedAt: null, offsetMin: null, loading: false, error: "" };
 
@@ -1049,17 +1065,27 @@ function render() {
   const shown = state.data.turns.map((t) => ({ t, c: classify(t, now), at: plannedAt(t.d || t.a) }))
     .sort((p, q) => p.at - q.at);
   const q = searchKey(state.q);
-  const all = q ? shown.filter((x) => turnText(x.t).includes(q)) : shown;
+  // Grupo: solo si la parrilla de ese día lo tiene (si no, se ven todas).
+  const groups = gridGroups(), g = groups.includes(state.group) ? state.group : "";
+  const gs = $("groups");
+  gs.classList.toggle("hidden", !groups.length);
+  const gKey = groups.join("|") + "#" + g;
+  if (gs.dataset.v !== gKey) {
+    gs.dataset.v = gKey;
+    gs.innerHTML = ["", ...groups].map((x) => `<button type="button" data-group="${esc(x)}" aria-pressed="${x === g}">${x ? "Grupo " + esc(x) : "Todos"}</button>`).join("");
+  }
+  const all = shown.filter((x) => (!q || turnText(x.t).includes(q)) && (!g || (x.t.grid && x.t.grid.group === g)));
+  const filtered = q || g;
   const count = (k) => all.filter((x) => x.c.kind === k).length;
   const air = all.filter((x) => x.c.chip === "air").length;
-  $("summary").textContent = `${q ? `${all.length} de ${shown.length}` : all.length} escalas · ${count("ground")} en tierra · ${air} volando · ${count("next") - air} próximas · ${count("done")} hechas`
+  $("summary").textContent = `${filtered ? `${all.length} de ${shown.length}` : all.length} escalas${g ? ` · grupo ${g}` : ""} · ${count("ground")} en tierra · ${air} volando · ${count("next") - air} próximas · ${count("done")} hechas`
     + (state.day === "manana" && state.partial ? " · Lista incompleta: FlightAware carga todos los vuelos de mañana a las 00:35" : "");
   // La línea «Ahora» va antes de la primera escala que todavía no ha empezado.
   const cut = all.findIndex((x) => x.at > now);
   const nowLine = `<div class="now-line" id="nowLine"><span>Ahora · ${clockText(now)}</span></div>`;
   const cards = all.map((x, i) => (i === cut ? nowLine : "") + cardHtml(x.t, x.c, now)).join("") + (cut === -1 ? nowLine : "");
   list.innerHTML = all.length ? `<div class="grid">${cards}</div>`
-    : `<div class="empty">${q ? "Ninguna escala coincide con la búsqueda." : "No hay vuelos en estas horas."}</div>`;
+    : `<div class="empty">${filtered ? "Ninguna escala coincide con la búsqueda o el grupo." : "No hay vuelos en estas horas."}</div>`;
   if (state.scrollToNow) {
     state.scrollToNow = false;
     const el = $("nowLine");
@@ -1067,6 +1093,7 @@ function render() {
   }
   $("updated").textContent = state.loadedAt ? `Actualizado a las ${clockText(state.loadedAt)}${state.frNote ? " · " + state.frNote : ""}` : "";
   $("dash").innerHTML = dashHtml(shown, now);
+  document.documentElement.style.setProperty("--stick", $("stick").offsetHeight + "px");
 }
 
 // ---------- Resumen del día (v1.34, solo en pantalla ancha, a la derecha de las tarjetas) ----------
@@ -1495,6 +1522,14 @@ function init() {
   clear.addEventListener("click", () => { search.value = ""; setQ(""); search.focus(); });
   $("refresh").addEventListener("click", load);
   for (const b of document.querySelectorAll("[data-day]")) b.addEventListener("click", () => setDay(b.dataset.day));
+  try { state.group = localStorage.getItem(GROUP_STORE) || ""; } catch (e) { state.group = ""; }
+  $("groups").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-group]");
+    if (!b) return;
+    state.group = b.dataset.group;
+    try { localStorage.setItem(GROUP_STORE, state.group); } catch (err) { /* sin almacenamiento */ }
+    render();
+  });
   $("gridBar").addEventListener("click", (e) => {
     const b = e.target.closest("[data-grid]");
     if (!b) return;
