@@ -191,7 +191,7 @@
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
     <button id="keyChange" class="btn" type="button">Clave API</button>
-    <span id="appVersion">v1.20 &middot; 14/12/2026 03:22</span>
+    <span id="appVersion">v1.21 &middot; 14/12/2026 03:25</span>
   </div>
 </footer>
 <script>
@@ -202,8 +202,8 @@
 const API_HOST = "aerodatabox.p.rapidapi.com";
 const KEY_STORE = "escalas.key";
 const FR_STORE = "escalas.fr24";
-// Ventana de consulta (una sola consulta: AeroDataBox admite menos de 12 h): 1 h 55 min antes y 10 h después.
-const BEFORE_MIN = 115, AFTER_MIN = 10 * 60;
+// Ventana de consulta (una sola consulta: AeroDataBox admite menos de 12 h): 3 h antes y 8 h 55 min después.
+const BEFORE_MIN = 3 * 60, AFTER_MIN = 8 * 60 + 55;
 const KEEP_PAST_H = 3; // las escalas terminadas hace más de 3 h no se muestran
 
 const AIRPORTS = {
