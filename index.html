@@ -256,7 +256,7 @@
   <div class="wrap">
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
-    <span id="appVersion">v1.43 &middot; 14/12/2026 20:46</span>
+    <span id="appVersion">v1.44 &middot; 14/12/2026 21:47</span>
   </div>
 </footer>
 <div id="gridModal" class="modal hidden"></div>
@@ -457,6 +457,7 @@ function fr24Match(x) {
 // Pone en cada vuelo lo que haya en la caché de Flightradar24: la matrícula que falte y, en las
 // llegadas, si ya ha aterrizado (con su hora real) o si sigue volando.
 // Devuelve cuántas matrículas hay y si ha cambiado algo.
+const TAXI = 15 * 60e3;
 function applyFr24(wanted) {
   let found = 0, changed = false;
   const now = Date.now();
@@ -496,6 +497,12 @@ function applyFr24(wanted) {
       if (x.sched) x.late = Math.round((landed - x.sched.ms) / 60000);
       changed = true;
     } else {
+      // Llegada estimada (v1.44, sin AeroDataBox): despegue real + tiempo programado de calzo a calzo − 15 min
+      // (rodaje en el origen y aquí). Sin la salida programada del origen, se queda la programada.
+      if (!isNaN(takeoff) && x.originSched && x.sched && x.sched.ms > x.originSched) {
+        const est = Math.round((takeoff + (x.sched.ms - x.originSched) - TAXI) / 60e3) * 60e3;
+        if (est !== x.t) { x.t = est; x.hm = clockText(est); x.late = Math.round((est - x.sched.ms) / 60000); changed = true; }
+      }
       // Volando: ya despegó y no ha aterrizado. Antes de su hora estimada basta con el despegue; pasada
       // esa hora, solo si el dato es reciente (si no, se da por aterrizado como siempre).
       const air = !isNaN(takeoff) && !r.flight_ended && (fresh || now < x.t);
@@ -568,8 +575,15 @@ async function addRegsFromFR24(flights, onStep) {
     // Sin datos, o visto pero aún sin despegar: se vuelve a mirar (llegadas a los 10 min; salidas que ya
     // deberían estar saliendo, a los 4 min, para ver cuándo despegan de verdad).
     // Salidas: antes de su hora basta con ver la matrícula; pasada su hora, hasta ver el despegue.
-    const need = (x) => { const m = fr24Match(x); return !m || (!m.datetime_takeoff && !m.flight_ended && (x.dir === "arr" || x.t0 <= now)); };
-    const every = (x) => (x.dir === "dep" ? 4 : 10) * 60e3;
+    // v1.44 (sin AeroDataBox): las llegadas ya despegadas se vuelven a mirar al pasar su hora estimada, cada
+    // 5 min, hasta ver el aterrizaje real (antes lo daba AeroDataBox con «Arrived»).
+    const need = (x) => {
+      const m = fr24Match(x);
+      if (!m) return true;
+      if (x.dir === "arr") return !m.datetime_landed && !m.flight_ended && (!m.datetime_takeoff || now >= x.t + 3 * 60e3);
+      return !m.datetime_takeoff && !m.flight_ended && x.t0 <= now;
+    };
+    const every = (x) => (x.dir === "dep" ? 4 : x.takeoff ? 5 : 10) * 60e3;
     const nos = [...new Set(wanted.filter((x) => need(x) && age(x.no) > every(x)).sort((p, q) => p.t - q.t).map((x) => x.no))];
     const res = applyFr24(wanted);
     if (onStep && res.changed) onStep(step, step + Math.max(1, Math.ceil(nos.length / 10)));
@@ -624,6 +638,8 @@ async function addRegsFromFR24(flights, onStep) {
 // Une cada llegada con la primera salida posterior de la misma matrícula.
 function buildTurns(flights) {
   const { arr, dep } = flights;
+  // Estimada de salida (v1.44): se recalcula cada vez desde su hora base.
+  for (const d of dep) if (d.status !== "Departed" && !d.overdue && d.t !== d.t0) { d.t = d.t0; d.hm = clockText(d.t0); d.late = d.sched ? Math.round((d.t0 - d.sched.ms) / 60000) : 0; }
   // Matrículas de la parrilla: se quitan siempre y se vuelven a poner solo en «Modo parrilla» (v1.41).
   for (const x of arr.concat(dep)) if (x.regFrom === "parrilla") { x.reg = ""; x.regFrom = ""; }
   const gridTurns = state.mode === "parrilla" ? applyGrid(arr, dep) : [];
@@ -653,6 +669,7 @@ function buildTurns(flights) {
   for (const d of D) if (!used.has(d)) turns.push({ a: null, d });
   markSwaps(turns, dep);
   const result = pairByNumber(turns, now);
+  estimateDepartures(result, now);
   predictStands(result);
   return { turns: result };
 }
@@ -661,6 +678,17 @@ function buildTurns(flights) {
 // número (nº de vuelo seguido, mismo aeropuerto, después de la llegada y en 4 h): p. ej. llega de VLC
 // y estaba previsto que volviera a VLC, pero el avión se va a FCO.
 // (En una base, el avión sale primero a CGN y vuelve: esa salida es anterior a la llegada y no cuenta.)
+// Salida estimada sin AeroDataBox (v1.44): si su avión llega tarde, sale como pronto 25 min después de
+// aterrizar (o de su llegada estimada, si ya despegó del origen). Si llega a tiempo, la programada.
+function estimateDepartures(turns, now) {
+  for (const { a, d } of turns) {
+    if (!a || !d || d.status === "Departed" || d.overdue || CANCELLED.includes(d.status) || CANCELLED.includes(a.status)) continue;
+    if (!(a.status === "Arrived" || estKnown(a, now))) continue;
+    const est = Math.ceil((a.t + MIN_TURN) / 60e3) * 60e3;
+    if (est > d.t) { d.t = est; d.hm = clockText(est); d.late = d.sched ? Math.round((est - d.sched.ms) / 60000) : 0; }
+  }
+}
+
 function markSwaps(turns, dep) {
   for (const t of turns) {
     const { a, d } = t;
@@ -710,8 +738,11 @@ function isReturnOf(a, d) {
 
 // ¿Puede el avión de la llegada a hacer la salida d? No, si la salida ya despegó (o despega, según la hora
 // estimada) antes de que aterrizara la llegada: entonces la hace otro avión que ya estaba en tierra.
+// v1.44: con horas PROGRAMADAS, o con la salida ya hecha (sin AeroDataBox, la salida de un avión que llega
+// tarde no se retrasa hasta después de unirlas; no por eso deja de ser suya).
 function canFly(a, d, now) {
-  if (d.t <= a.t) return false;
+  if (plannedAt(d) <= plannedAt(a)) return false;
+  if (d.status === "Departed" && d.t <= a.t) return false;
   if (hasLeft(d, now) && !hasLanded(a, now)) return false;
   return true;
 }
