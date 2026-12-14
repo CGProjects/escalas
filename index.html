@@ -105,6 +105,7 @@
   .times .t.r { align-items: flex-end; text-align: right; }
   .times .h { font-size: 20px; font-weight: 600; }
   .times .n { font-size: 12.5px; color: var(--muted); }
+  .times .p { font-size: 12px; font-weight: 600; color: var(--soft); margin-top: 1px; } /* hora programada, si hay retraso */
   .times .late { color: var(--red); }
   .bar { flex: 1; height: 6px; border-radius: 999px; background: var(--line); overflow: hidden; }
   .bar span { display: block; height: 100%; border-radius: 999px; background: var(--sky); }
@@ -179,7 +180,7 @@
   <div class="wrap">
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
-    <span id="appVersion">v1.26 &middot; 14/12/2026 11:55</span>
+    <span id="appVersion">v1.27 &middot; 14/12/2026 12:26</span>
   </div>
 </footer>
 <script>
@@ -226,7 +227,8 @@ const IN_AIR = ["EnRoute", "Departed", "Approaching"]; // estados de una llegada
 // ¿Ha aterrizado / ha salido ya? (lo mismo que usa la tarjeta). Pasada su hora estimada se da por hecho,
 // salvo que Flightradar24 diga que sigue volando o que el estado diga lo contrario.
 const hasLanded = (a, now) => a.status === "Arrived" || (a.t <= now && !NOT_LANDING.includes(a.status) && !a.airborne);
-const hasLeft = (d, now) => d.status === "Departed" || (d.t <= now && !NOT_GONE.includes(d.status));
+// Una salida que según Flightradar24 aún no ha despegado (overdue) no se da por salida aunque pase su hora.
+const hasLeft = (d, now) => d.status === "Departed" || (!d.overdue && d.t <= now && !NOT_GONE.includes(d.status));
 const plannedAt = (x) => (x.sched ? x.sched.ms : x.t); // hora programada (o la que haya)
 
 const $ = (id) => document.getElementById(id);
@@ -274,18 +276,23 @@ function normalize(f, dir) {
   const mv = f.movement || (dir === "arr" ? f.arrival : f.departure) || {};
   const otherSide = f.movement ? f.movement.airport : (dir === "arr" ? f.departure && f.departure.airport : f.arrival && f.arrival.airport);
   const other = otherSide || {};
-  const sched = timeOf(mv, "scheduled");
+  let sched = timeOf(mv, "scheduled");
   const rev = timeOf(mv, "revised") || timeOf(mv, "actual") || timeOf(mv, "runway");
   const best = rev || sched;
   if (!best) return null;
+  // Horario viejo (desde la v1.27): en salidas aún no hechas, si la «estimada» difiere de la programada en
+  // 5 min justos (las dos en múltiplos de 5), es la hora programada nueva que AeroDataBox no ha cargado
+  // (p. ej. FR6710 a CAG del 14/12: programada 12:45 en AeroDataBox, 12:50 de verdad). No es un retraso.
+  if (dir === "dep" && sched && rev && f.status !== "Departed" && Math.abs(rev.ms - sched.ms) === 5 * 60e3 &&
+      rev.ms % (5 * 60e3) === 0 && sched.ms % (5 * 60e3) === 0) sched = rev;
   return {
     dir, no: String(f.number || "").replace(/\s+/g, ""), status: f.status || "Unknown",
     alName: (f.airline && f.airline.name) || "", alCode: (f.airline && (f.airline.iata || f.airline.icao)) || String(f.number || "").slice(0, 2),
     reg: cleanReg(f.aircraft && f.aircraft.reg), model: shortModel(f.aircraft && f.aircraft.model),
     other: other.iata || other.icao || "···", otherCity: cityName(other.iata, other.municipalityName || other.shortName || other.name),
     gate: mv.gate || "", terminal: mv.terminal || "", desk: mv.checkInDesk || "", callSign: f.callSign || "",
-    regFrom: f.aircraft && f.aircraft.reg ? "AeroDataBox" : "",
-    t: best.ms, hm: best.hm || clockText(best.ms), sched, late: sched && rev ? Math.round((rev.ms - sched.ms) / 60000) : 0,
+    regFrom: f.aircraft && f.aircraft.reg ? "AeroDataBox" : "", adbReg: cleanReg(f.aircraft && f.aircraft.reg),
+    t: best.ms, t0: best.ms, hm: best.hm || clockText(best.ms), sched, late: sched && rev ? Math.round((rev.ms - sched.ms) / 60000) : 0,
     off: best.off
   };
 }
@@ -349,7 +356,8 @@ function fr24Match(x) {
     if (isNaN(off)) continue;
     // Llegada: despegó antes y como mucho FR_LOOKBACK_H antes (con 2 h de margen si va muy retrasado).
     // Salida: despegó cerca de su hora (±3 h).
-    const diff = x.dir === "arr" ? (off < x.t + 2 * 3600e3 && x.t - off < FR_LOOKBACK_H * 3600e3 ? Math.abs(x.t - off) : Infinity) : Math.abs(off - x.t) < 3 * 3600e3 ? Math.abs(off - x.t) : Infinity;
+    const ref = x.dir === "dep" ? x.t0 : x.t; // en salidas, la hora original (la estimada se va moviendo)
+    const diff = x.dir === "arr" ? (off < x.t + 2 * 3600e3 && x.t - off < FR_LOOKBACK_H * 3600e3 ? Math.abs(x.t - off) : Infinity) : Math.abs(off - ref) < 3 * 3600e3 ? Math.abs(off - ref) : Infinity;
     if (diff < bestDiff) { bestDiff = diff; best = r; }
   }
   return best;
@@ -363,9 +371,10 @@ function applyFr24(wanted) {
   const now = Date.now();
   for (const x of wanted) {
     const r = fr24Match(x);
-    if (!r) continue;
-    // «Sigue volando» solo vale si el dato es reciente: ya no se vuelve a preguntar para saber si aterrizó.
+    // «Sigue volando» / «aún no ha salido» solo valen si el dato es reciente.
     const fresh = now - ((fr24Cache.get(x.no) || {}).at || 0) < 10 * 60e3;
+    if (x.dir === "dep" && depPending(x, r, fresh, now)) changed = true;
+    if (!r) continue;
     // La matrícula real de Flightradar24 manda sobre la prevista de AeroDataBox o la deducida.
     if (r.reg) {
       if (x.regFrom !== "FR24" || x.reg !== cleanReg(r.reg)) changed = true;
@@ -373,7 +382,12 @@ function applyFr24(wanted) {
     }
     const takeoff = Date.parse(r.datetime_takeoff || "");
     if (x.dir === "dep") {
-      if (!isNaN(takeoff) && x.status !== "Departed") { x.status = "Departed"; changed = true; }
+      if (!isNaN(takeoff) && x.status !== "Departed") {
+        // Despegó y AeroDataBox aún no lo sabe: la hora que se ve pasa a ser la del despegue real.
+        x.status = "Departed"; x.overdue = false; x.t = takeoff; x.hm = clockText(takeoff);
+        if (x.sched) x.late = Math.round((takeoff - x.sched.ms) / 60000);
+        changed = true;
+      }
       continue;
     }
     if (x.status === "Arrived") continue;
@@ -390,6 +404,23 @@ function applyFr24(wanted) {
     }
   }
   return { found, changed };
+}
+
+// Salida que ya debería haber salido (su hora programada o estimada ya pasó) y que, según una consulta
+// reciente a Flightradar24, aún no ha despegado (desde la v1.27): su hora estimada pasa a ser «ahora + 5 min»
+// y se va moviendo con cada consulta, en vez de quedarse en «Sale en 0 min». Si Flightradar24 ya ve el
+// transpondedor encendido (first_seen), está a punto de salir: «Saliendo».
+// Devuelve si ha cambiado algo.
+function depPending(x, r, fresh, now) {
+  const was = `${x.overdue}|${x.taxi}|${x.t}`;
+  if (x.status === "Departed" || CANCELLED.includes(x.status) || (r && r.datetime_takeoff)) return false;
+  if (fresh && x.t0 <= now) {
+    const est = Math.ceil((now + 5 * 60e3) / 60e3) * 60e3;
+    x.overdue = true; x.taxi = !!(r && r.first_seen);
+    x.t = est; x.hm = clockText(est);
+    if (x.sched) x.late = Math.round((est - x.sched.ms) / 60000);
+  }
+  return was !== `${x.overdue}|${x.taxi}|${x.t}`;
 }
 
 // Ahorro de créditos de Flightradar24 (se paga por cada vuelo devuelto):
@@ -430,14 +461,16 @@ async function addRegsFromFR24(flights, onStep) {
   const slim = (r) => ({ flight: r.flight, reg: r.reg, datetime_takeoff: r.datetime_takeoff, first_seen: r.first_seen,
     datetime_landed: r.datetime_landed, flight_ended: r.flight_ended });
   // Desde cuándo buscar: llegadas, FR_LOOKBACK_H antes; salidas, 3 h antes de su hora.
-  const since = (x) => x.t - (x.dir === "arr" ? FR_LOOKBACK_H : 3) * 3600e3;
+  const since = (x) => (x.dir === "arr" ? x.t - FR_LOOKBACK_H * 3600e3 : x.t0 - 3 * 3600e3);
   let found = 0, step = 0;
 
   // Pregunta por los vuelos de la lista que aún no tienen datos, en tandas de 10 por orden de hora.
   async function ask(wanted) {
-    // Sin datos, o (en llegadas) visto en tierra en el origen pero aún sin despegar: se vuelve a mirar a los 10 min.
-    const need = (x) => { const m = fr24Match(x); return !m || (x.dir === "arr" && !m.datetime_takeoff && !m.flight_ended); };
-    const nos = [...new Set(wanted.filter((x) => need(x) && age(x.no) > 10 * 60e3).sort((p, q) => p.t - q.t).map((x) => x.no))];
+    // Sin datos, o visto pero aún sin despegar: se vuelve a mirar (llegadas a los 10 min; salidas que ya
+    // deberían estar saliendo, a los 4 min, para ver cuándo despegan de verdad).
+    const need = (x) => { const m = fr24Match(x); return !m || (!m.datetime_takeoff && !m.flight_ended); };
+    const every = (x) => (x.dir === "dep" ? 4 : 10) * 60e3;
+    const nos = [...new Set(wanted.filter((x) => need(x) && age(x.no) > every(x)).sort((p, q) => p.t - q.t).map((x) => x.no))];
     const res = applyFr24(wanted);
     if (onStep && res.changed) onStep(step, step + Math.max(1, Math.ceil(nos.length / 10)));
     for (let i = 0; i < nos.length; i += 10) {
@@ -457,10 +490,13 @@ async function addRegsFromFR24(flights, onStep) {
   //    dice: pone «Expected» hasta que aterrizan). Si aún no han despegado no devuelve nada y no gasta;
   //    se vuelve a mirar a los 10 min. Una vez visto el despegue, no se pregunta más.
   found += await ask(flights.arr.filter((x) => ok(x) && x.t <= now + 4 * 3600e3));
-  // 2) Salidas ya hechas que se unieron sin matrícula real (por nº de vuelo o deducida): comprueba qué
+  // 2) Salidas que ya deberían estar saliendo (pasó su hora programada o estimada, en las últimas 3 h) y
+  //    que AeroDataBox no da por salidas: si aún no han despegado, su hora estimada se va moviendo.
+  found += await ask(flights.dep.filter((x) => ok(x) && x.status !== "Departed" && x.t0 <= now && x.t0 > now - 3 * 3600e3));
+  // 3) Salidas ya hechas que se unieron sin matrícula real (por nº de vuelo o deducida): comprueba qué
   //    avión las hizo de verdad (puede que la hiciera otro avión que ya estaba en tierra).
   found += await ask(guessedDepartures(flights, now));
-  // 3) Salidas ya hechas, solo si hay un avión «en tierra» que no se sabe en cuál se fue.
+  // 4) Salidas ya hechas, solo si hay un avión «en tierra» que no se sabe en cuál se fue.
   found += await ask(orphanDepartures(flights, now));
   if (onStep) onStep(step, step);
   return found;
@@ -516,7 +552,14 @@ function markSwaps(turns, dep) {
 function inferRegs(arr, dep) {
   const known = (x) => x.reg && x.regFrom !== "deducida";
   // Se deduce de nuevo cada vez: si Flightradar24 trae después la matrícula real, la deducida no se queda pegada.
-  for (const x of arr.concat(dep)) if (x.regFrom === "deducida") { x.reg = ""; x.regFrom = ""; }
+  for (const x of arr.concat(dep)) if (x.regFrom === "deducida") { x.reg = x.adbReg || ""; x.regFrom = x.adbReg ? "AeroDataBox" : ""; }
+  // Cambio de avión antes de llegar (v1.27): AeroDataBox preveía el mismo avión para la llegada y su vuelta,
+  // pero Flightradar24 ve que la llegada la hace otro: la vuelta, aún sin salir, será de ese otro avión.
+  for (const d of dep) {
+    if (d.regFrom !== "AeroDataBox" || d.status === "Departed" || CANCELLED.includes(d.status)) continue;
+    const a = arr.find((x) => x.regFrom === "FR24" && x.adbReg === d.reg && x.reg !== d.reg && isReturnOf(x, d));
+    if (a) { d.reg = a.reg; d.regFrom = "deducida"; }
+  }
   for (const d of dep) {
     if (CANCELLED.includes(d.status)) continue;
     const r = arr.find((a) => !CANCELLED.includes(a.status) && isOutAndBack(d, a));
@@ -617,16 +660,18 @@ function classify(turn, now) {
   // Solo llegada, ya aterrizada: sin matrícula no se sabe si sigue; si el avión volvió a llegar después, ya se fue.
   if (!d && (!a.reg || turn.left)) return { kind: "done", chip: "done", label: `Llegó ${a.hm}`, sort: -a.t };
   // Solo salida y sin matrícula: no se sabe si el avión ya está.
+  // Ya debería haber salido y Flightradar24 dice que aún no ha despegado.
+  const pending = d && d.overdue ? (d.taxi ? "Saliendo" : `Sin salir · est. ${d.hm}`) : "";
   if (!a && !d.reg) {
     const m = min(d.t - now);
-    return { kind: "next", chip: "next", label: m < 60 ? `Sale en ${m} min` : `Sale ${d.hm}`, sort: d.t };
+    return { kind: "next", chip: "next", label: pending || (m < 60 ? `Sale en ${m} min` : `Sale ${d.hm}`), sort: d.t };
   }
   // En tierra
   // (El estado de embarque de la API no se muestra: solo el tiempo en tierra o lo que falta para salir.)
   // En tierra con salida: amarillo (etiqueta, barra y marco); el texto cambia a «Sale en N min» a 20 min.
   // En tierra sin salida asignada: azul.
   const chip = d ? "board" : "ground"; let label = a ? `En tierra · ${fmtDur(min(now - a.t))}` : "En tierra";
-  if (d && d.t - now <= 20 * 60000) label = `Sale en ${min(d.t - now)} min`;
+  if (d && d.t - now <= 20 * 60000) label = pending || `Sale en ${min(d.t - now)} min`;
   return { kind: "ground", chip, label, sort: d ? d.t : Infinity };
 }
 
@@ -655,8 +700,11 @@ function cardHtml(turn, c, now) {
     if (!x) return `<span class="h">—</span><span class="n">${isArr ? "sin llegada" : "sin salida"}</span>`;
     const verb = isArr ? (c.kind === "next" ? "llega" : "llegó") : (c.kind === "done" ? "salió" : "sale");
     const late = x.late >= 5 ? ` · <span class="late">+${x.late}</span>` : "";
-    return `<span class="h${x.late >= 5 ? " late" : ""}">${esc(x.hm)}</span><span class="n">${esc(x.no)} ${verb}${late}</span>`;
+    // Con retraso en la escala, también la hora programada de cada lado (desde la v1.27).
+    const progHtml = delayed && x.sched ? `<span class="p">Prog. ${esc(clockText(x.sched.ms))}</span>` : "";
+    return `<span class="h${x.late >= 5 ? " late" : ""}">${esc(x.hm)}</span><span class="n">${esc(x.no)} ${verb}${late}</span>${progHtml}`;
   };
+  const delayed = [a, d].some((x) => x && x.sched && (x.late >= 5 || x.overdue));
   const airlines = [a, d].filter(Boolean).filter((x, i, arr) => arr.findIndex((y) => y.alCode === x.alCode) === i);
   const airlineHtml = airlines.map((x) =>
     `<span class="al"><span class="al-code" style="background:${airlineColor(x.alCode)}">${esc(x.alCode)}</span>${esc(x.alName || x.alCode)}</span>`).join("");
@@ -667,7 +715,7 @@ function cardHtml(turn, c, now) {
   const body = `
       <div class="airline">${airlineHtml}</div>
       <div class="head"><h3 class="route">${esc(route)}</h3><span class="chip ${c.chip}">${esc(c.label)}</span></div>
-      <div class="reg">${PLANE}<span>${reg ? `Matrícula <strong>${esc(reg)}</strong>${[a, d].some((x) => x && x.regFrom === "deducida") ? ` <span class="ded">(deducida por ida y vuelta)</span>` : ""}` : "Matrícula sin asignar"}${model ? " · " + esc(model) : ""}</span></div>
+      <div class="reg">${PLANE}<span>${reg ? `Matrícula <strong>${esc(reg)}</strong>${((a && a.reg) ? a : d).regFrom === "deducida" ? ` <span class="ded">(deducida)</span>` : ""}` : "Matrícula sin asignar"}${model ? " · " + esc(model) : ""}</span></div>
       ${turn.byNumber ? `<div class="guess">Unida por nº de vuelo</div>` : ""}
       ${turn.swap ? `<div class="guess swap">Cambio de avión · estaba previsto ${esc(turn.swap.no)} a ${esc(turn.swap.other)}</div>` : ""}
       ${turn.lost ? `<div class="guess swap">Cambio de avión · ${esc(turn.lost.no)} a ${esc(turn.lost.other)} ${hasLeft(turn.lost, now) ? "salió" : "sale"} con otro avión${turn.lost.reg && turn.lost.regFrom !== "deducida" ? ` (${esc(turn.lost.reg)})` : ""}</div>` : ""}
@@ -782,6 +830,7 @@ async function load() {
     const flights = normalizeAll(raw);
     state.frNote = "";
     state.data = buildTurns(flights);
+    state.flights = flights;
     state.loadedAt = Date.now();
     state.scrollToNow = true;
     enrichFromFR24(code, flights); // por detrás: la lista ya se ve
@@ -827,6 +876,13 @@ function init() {
     if (el.open) state.open.add(el.dataset.key); else state.open.delete(el.dataset.key);
   }, true);
   setInterval(render, 30000); // el reloj y los estados avanzan sin volver a pedir datos
+  // Cada 4 min, con la app a la vista, se pregunta solo a Flightradar24 (no gasta AeroDataBox) por lo que
+  // está pasando ahora: salidas que ya deberían estar saliendo, llegadas que aún no han despegado, etc.
+  setInterval(() => {
+    if (document.visibilityState !== "visible" || state.loading || !state.flights || state.checking) return;
+    state.checking = true;
+    enrichFromFR24(state.airport, state.flights).finally(() => { state.checking = false; });
+  }, 4 * 60e3);
 
   // Las claves ya no se guardan en el dispositivo (las tiene el Worker): se borran las de versiones anteriores.
   for (const k of OLD_STORES) localStorage.removeItem(k);
