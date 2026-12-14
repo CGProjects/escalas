@@ -256,7 +256,7 @@
   <div class="wrap">
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
-    <span id="appVersion">v1.42 &middot; 14/12/2026 20:45</span>
+    <span id="appVersion">v1.43 &middot; 14/12/2026 20:46</span>
   </div>
 </footer>
 <div id="gridModal" class="modal hidden"></div>
@@ -589,7 +589,11 @@ async function addRegsFromFR24(flights, onStep) {
   // 0) Previsión por días anteriores para las salidas sueltas (también las ya salidas: si no, al recargar se separan) que puede hacer un
   //    avión que llega hoy (después de la primera llegada del día). Una vez por vuelo y día.
   const firstArr = Math.min(...flights.arr.map((x) => x.t));
-  const loose = buildTurns(flights).turns.filter((t) => !t.a && t.d && ok(t.d) && !t.d.reg &&
+  // Se calcula como en «Escalas» (sin parrilla), para que la previsión se pida también para los vuelos de la parrilla.
+  const mode = state.mode; state.mode = "escalas";
+  const looseTurns = buildTurns(flights).turns;
+  state.mode = mode;
+  const loose = looseTurns.filter((t) => !t.a && t.d && ok(t.d) && !t.d.reg &&
     t.d.t0 > firstArr + MIN_TURN && !(t.d.no in state.forecast)).map((t) => t.d.no);
   for (let i = 0; i < loose.length; i += 15) {
     const part = loose.slice(i, i + 15);
@@ -875,7 +879,7 @@ function cardHtml(turn, c, now) {
       <div class="reg">${PLANE}<span>${reg ? `Matrícula <strong>${esc(reg)}</strong>${((a && a.reg) ? a : d).regFrom === "deducida" ? ` <span class="ded">(deducida)</span>` : ((a && a.reg) ? a : d).regFrom === "parrilla" ? ` <span class="ded">(parrilla)</span>` : ""}` : "Matrícula sin asignar"}${model ? " · " + esc(model) : ""}</span></div>
       ${turn.grid ? gridHtml(turn) : ""}
       ${turn.byNumber ? `<div class="guess">Unida por nº de vuelo</div>` : ""}
-      ${turn.forecast ? `<div class="guess">Previsión · el ${esc(dayLabel(turn.forecast.date))} el avión del ${esc(turn.forecast.arrNo)} hizo esta salida</div>` : ""}
+      ${turn.forecast ? `<div class="guess">Previsión · el ${esc(dayLabel(turn.forecast.date))} el avión del ${esc(turn.forecast.arrNo)} hizo esta salida${turn.grid ? (turn.a && turn.a.no === turn.forecast.arrNo ? " · coincide con la parrilla" : " · la parrilla dice otra cosa") : ""}</div>` : ""}
       ${turn.swap ? `<div class="guess swap">Cambio de avión · estaba previsto ${esc(turn.swap.no)} a ${esc(turn.swap.other)}</div>` : ""}
       ${turn.lost ? `<div class="guess swap">Cambio de avión · ${esc(turn.lost.no)} a ${esc(turn.lost.other)} ${hasLeft(turn.lost, now) ? "salió" : "sale"} con otro avión${turn.lost.reg && turn.lost.regFrom !== "deducida" ? ` (${esc(turn.lost.reg)})` : ""}</div>` : ""}
       <div class="times">
@@ -1139,6 +1143,8 @@ function applyGrid(arr, dep) {
       turns.push({ a, d: null, grid: row, ...extra }, { a: null, d, grid: row, ...extra });
     } else turns.push({ a, d, grid: row, ...extra });
   }
+  // La previsión por días anteriores (v1.28) también se ve en las tarjetas de la parrilla (v1.43): coincida o no.
+  for (const t of turns) { const f = t.d && state.forecast[t.d.no]; if (f && f.arrNo) t.forecast = f; }
   return turns;
 }
 
