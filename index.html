@@ -203,7 +203,24 @@
     .tile b { font-size: 22px; }
     .moves .go { padding: 6px 10px; }
   }
-  .tabs { display: flex; gap: 6px; margin-bottom: 8px; }
+  .tabs { display: flex; gap: 6px; flex: 1; min-width: 0; }
+  .bar1 { display: flex; align-items: center; gap: 8px; }
+  .tabs button { height: 38px !important; }
+  .pill { height: 38px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--soft); font-weight: 600; font-size: 14px; white-space: nowrap; }
+  .pill.on { background: var(--sky); border-color: var(--sky); color: var(--sky-ink); }
+  #gridBtn { margin-left: auto; }
+  .stick .gridbar { margin: 8px 0 0; }
+  .gbadge { height: 24px; padding: 0 9px; border-radius: 6px; border: 0; background: var(--sky); color: var(--sky-ink); font-weight: 700; font-size: 13px; cursor: pointer; }
+  .gbadge.on { outline: 2px solid var(--text); outline-offset: 1px; }
+  .fsearch { position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 30; display: flex; align-items: center; gap: 8px; }
+  .fsearch .search { display: none; position: relative; flex: 1; margin: 0; }
+  .fsearch.open { left: 16px; }
+  .fsearch.open .search { display: block; }
+  .fsearch #search { box-shadow: 0 4px 14px rgba(0,0,0,.45); height: 48px; font-size: 16px; }
+  .fsearch #searchClear { top: 7px; }
+  #searchBtn { position: relative; flex: 0 0 auto; width: 54px; height: 54px; border-radius: 50%; border: 0; background: var(--sky); color: var(--sky-ink); box-shadow: 0 4px 14px rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; }
+  .fsearch.active:not(.open) #searchBtn::after { content: ""; position: absolute; top: 4px; right: 4px; width: 12px; height: 12px; border-radius: 50%; background: var(--amber); border: 2px solid var(--bg); }
+  body { padding-bottom: 84px; }
   html { scroll-padding-top: calc(var(--stick, 0px) + 8px); }
   .stick { position: sticky; top: 0; z-index: 20; background: var(--bg); padding: 8px 0 10px; border-bottom: 1px solid var(--line-soft); margin-bottom: 12px; }
   .stick .search { margin: 0; }
@@ -238,24 +255,33 @@
   </div>
 </header>
 <!-- v1.58: menús fijos arriba al bajar -->
+<!-- v1.60: grupo a la izquierda, Hoy/Mañana en medio, parrilla desplegable a la derecha -->
 <div id="stick" class="stick">
   <div class="wrap">
-    <div id="dayTabs" class="tabs hidden" role="tablist" aria-label="Día">
-      <button type="button" role="tab" data-day="hoy" aria-selected="true">Hoy</button>
-      <button type="button" role="tab" data-day="manana" aria-selected="false">Mañana</button>
-    </div>
-    <div class="search">
-      <label for="search" class="sr">Buscar</label>
-      <input id="search" type="search" autocomplete="off" spellcheck="false" placeholder="Buscar matrícula, vuelo, origen o destino">
-      <button id="searchClear" class="hidden" type="button" aria-label="Borrar búsqueda">✕</button>
+    <div class="bar1">
+      <button id="groupBtn" type="button" class="pill hidden" aria-expanded="false">Grupo</button>
+      <div id="dayTabs" class="tabs hidden" role="tablist" aria-label="Día">
+        <button type="button" role="tab" data-day="hoy" aria-selected="true">Hoy</button>
+        <button type="button" role="tab" data-day="manana" aria-selected="false">Mañana</button>
+      </div>
+      <button id="gridBtn" type="button" class="pill" aria-expanded="false">Parrilla ▾</button>
     </div>
     <div id="groups" class="groups hidden" role="group" aria-label="Filtrar por grupo"></div>
+    <div id="gridBar" class="hidden"></div>
   </div>
+</div>
+<!-- v1.60: buscador flotante: se abre con la lupa -->
+<div id="fsearch" class="fsearch">
+  <div class="search">
+    <label for="search" class="sr">Buscar</label>
+    <input id="search" type="search" autocomplete="off" spellcheck="false" placeholder="Matrícula, vuelo, origen o destino">
+    <button id="searchClear" type="button" aria-label="Cerrar búsqueda">✕</button>
+  </div>
+  <button id="searchBtn" type="button" aria-label="Buscar"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg></button>
 </div>
 
 <main>
   <div class="wrap">
-    <div id="gridBar" class="hidden"></div>
     <div id="status" class="msg hidden" role="status"></div>
     <div class="layout">
       <div id="list"></div>
@@ -268,7 +294,7 @@
   <div class="wrap">
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
-    <span id="appVersion">v1.59 &middot; 15/12/2026 00:13</span>
+    <span id="appVersion">v1.60 &middot; 15/12/2026 00:19</span>
   </div>
 </footer>
 <div id="gridModal" class="modal hidden"></div>
@@ -955,7 +981,7 @@ function cardHtml(turn, c, now) {
   // Desplegable solo si hay algo que no esté ya en la tarjeta.
   const more = detailsHtml(turn);
   const body = `
-      <div class="airline">${airlineHtml}</div>
+      <div class="airline">${turn.grid && turn.grid.group ? `<button type="button" class="gbadge${state.group === turn.grid.group ? " on" : ""}" data-fgroup="${esc(turn.grid.group)}" aria-label="Filtrar grupo ${esc(turn.grid.group)}">${esc(turn.grid.group)}</button>` : ""}${airlineHtml}</div>
       <div class="head"><h3 class="route">${esc(route)}</h3><span class="chip ${c.chip}">${esc(c.label)}</span></div>
       <div class="reg">${PLANE}<span>${reg ? `Matrícula <strong>${esc(reg)}</strong>${((a && a.reg) ? a : d).regFrom === "deducida" ? ` <span class="ded">(deducida)</span>` : ""}` : "Matrícula sin asignar"}${model ? " · " + esc(model) : ""}</span></div>
       ${turn.grid ? gridHtml(turn) : ""}
@@ -1049,8 +1075,12 @@ function render() {
   for (const b of document.querySelectorAll("[data-day]")) b.setAttribute("aria-selected", String(b.dataset.day === state.day));
   $("title").textContent = state.day === "manana" ? "Escalas de mañana" : "Escalas de hoy";
   const bar = $("gridBar");
-  if (state.mode === "parrilla") { if (!bar.querySelector("#gridFile") || bar.dataset.v !== gridBarKey()) { bar.innerHTML = gridBarHtml(); bar.dataset.v = gridBarKey(); } bar.classList.remove("hidden"); }
-  else bar.classList.add("hidden");
+  if (!bar.querySelector("#gridFile") || bar.dataset.v !== gridBarKey()) { bar.innerHTML = gridBarHtml(); bar.dataset.v = gridBarKey(); }
+  bar.classList.toggle("hidden", !state.gridOpen);
+  const gn = state.grid && state.grid.rows ? state.grid.rows.length : 0;
+  $("gridBtn").textContent = `Parrilla${gn ? " " + gn : ""} ${state.gridOpen ? "▴" : "▾"}`;
+  $("gridBtn").classList.toggle("on", !!state.gridOpen);
+  $("gridBtn").setAttribute("aria-expanded", String(!!state.gridOpen));
   const status = $("status"), list = $("list");
 
   if (state.loading && !state.data) { status.className = "msg"; status.textContent = "Cargando vuelos…"; list.innerHTML = ""; }
@@ -1068,12 +1098,18 @@ function render() {
   // Grupo: solo si la parrilla de ese día lo tiene (si no, se ven todas).
   const groups = gridGroups(), g = groups.includes(state.group) ? state.group : "";
   const gs = $("groups");
-  gs.classList.toggle("hidden", !groups.length);
   const gKey = groups.join("|") + "#" + g;
   if (gs.dataset.v !== gKey) {
     gs.dataset.v = gKey;
     gs.innerHTML = ["", ...groups].map((x) => `<button type="button" data-group="${esc(x)}" aria-pressed="${x === g}">${x ? "Grupo " + esc(x) : "Todos"}</button>`).join("");
   }
+  gs.classList.toggle("hidden", !groups.length || !state.groupsOpen);
+  const gb = $("groupBtn");
+  gb.classList.toggle("hidden", !groups.length);
+  gb.classList.toggle("on", !!g);
+  gb.textContent = g ? `Grupo ${g} ▾` : "Grupo ▾";
+  gb.setAttribute("aria-expanded", String(!!state.groupsOpen));
+  $("fsearch").classList.toggle("active", !!q);
   const all = shown.filter((x) => (!q || turnText(x.t).includes(q)) && (!g || (x.t.grid && x.t.grid.group === g)));
   const filtered = q || g;
   const count = (k) => all.filter((x) => x.c.kind === k).length;
@@ -1226,7 +1262,7 @@ async function fetchGrid(code) {
 // Stand y grupo de la parrilla en la tarjeta (solo como dato).
 function gridHtml(turn) {
   const g = turn.grid;
-  const bits = [g.stand ? `Stand <b>${esc(g.stand)}</b>` : "", g.group ? `Grupo <b>${esc(g.group)}</b>` : ""].filter(Boolean);
+  const bits = [g.stand ? `Stand <b>${esc(g.stand)}</b>` : ""].filter(Boolean); // el grupo va arriba a la izquierda (v1.60)
   return bits.length ? `<div class="pg"><span class="pg-tag">Parrilla</span>${bits.join(" · ")}</div>` : "";
 }
 
@@ -1517,16 +1553,35 @@ function setDay(day) {
 
 function init() {
   const search = $("search"), clear = $("searchClear");
-  const setQ = (v) => { state.q = v; clear.classList.toggle("hidden", !v); render(); };
+  const setQ = (v) => { state.q = v; render(); };
   search.addEventListener("input", () => setQ(search.value));
-  clear.addEventListener("click", () => { search.value = ""; setQ(""); search.focus(); });
+  // Lupa flotante: abre y cierra el buscador. ✕ borra la búsqueda y lo cierra.
+  const fs = $("fsearch");
+  $("searchBtn").addEventListener("click", () => {
+    const open = !fs.classList.contains("open");
+    fs.classList.toggle("open", open);
+    if (open) search.focus(); else search.blur();
+  });
+  clear.addEventListener("click", () => { search.value = ""; setQ(""); fs.classList.remove("open"); search.blur(); });
+  $("groupBtn").addEventListener("click", () => { state.groupsOpen = !state.groupsOpen; state.gridOpen = false; render(); });
+  $("gridBtn").addEventListener("click", () => { state.gridOpen = !state.gridOpen; state.groupsOpen = false; render(); });
+  // Grupo de la tarjeta (arriba a la izquierda): filtra por ese grupo; pulsado otra vez, se quita el filtro.
+  $("list").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-fgroup]");
+    if (!b) return;
+    e.preventDefault(); e.stopPropagation(); // que no abra o cierre la tarjeta
+    state.group = state.group === b.dataset.fgroup ? "" : b.dataset.fgroup;
+    try { localStorage.setItem(GROUP_STORE, state.group); } catch (err) { /* sin almacenamiento */ }
+    state.scrollToNow = true; // la lista cambia: se vuelve a «Ahora»
+    render();
+  }, true);
   $("refresh").addEventListener("click", load);
   for (const b of document.querySelectorAll("[data-day]")) b.addEventListener("click", () => setDay(b.dataset.day));
   try { state.group = localStorage.getItem(GROUP_STORE) || ""; } catch (e) { state.group = ""; }
   $("groups").addEventListener("click", (e) => {
     const b = e.target.closest("[data-group]");
     if (!b) return;
-    state.group = b.dataset.group;
+    state.group = b.dataset.group; state.groupsOpen = false;
     try { localStorage.setItem(GROUP_STORE, state.group); } catch (err) { /* sin almacenamiento */ }
     render();
   });
