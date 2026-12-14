@@ -182,7 +182,7 @@
   <div class="wrap">
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
-    <span id="appVersion">v1.31 &middot; 14/12/2026 14:57</span>
+    <span id="appVersion">v1.32 &middot; 14/12/2026 15:38</span>
   </div>
 </footer>
 <script>
@@ -295,6 +295,7 @@ function normalize(f, dir) {
     other: other.iata || other.icao || "···", otherCity: cityName(other.iata, other.municipalityName || other.shortName || other.name),
     gate: mv.gate || "", terminal: mv.terminal || "", desk: mv.checkInDesk || "", callSign: f.callSign || "",
     regFrom: "",
+    originSched: f.originSchedUtc ? Date.parse(f.originSchedUtc) : null, // salida programada del origen (FlightAware)
     t: best.ms, t0: best.ms, hm: best.hm || clockText(best.ms), sched, late: sched && rev ? Math.round((rev.ms - sched.ms) / 60000) : 0,
     off: best.off
   };
@@ -393,6 +394,7 @@ function applyFr24(wanted) {
       }
       continue;
     }
+    if (!isNaN(takeoff) && x.takeoff !== takeoff) { x.takeoff = takeoff; changed = true; } // despegue del origen (desplegable)
     if (x.status === "Arrived") continue;
     const landed = Date.parse(r.datetime_landed || "");
     if (!isNaN(landed)) {
@@ -810,16 +812,29 @@ function predictStands(turns) {
 // - Cierre embarque: 15 min antes de la salida programada. Solo si el avión llega tarde y la escala real
 //   (llegada real o estimada → salida estimada) es de menos de 30 min: 10 min antes de la salida estimada,
 //   marcado «estimado».
+// Desde la v1.32, de la llegada (sin coste extra), en hora de Sevilla:
+// - Salida de XXX: programada (FlightAware, de la consulta de horas programadas) y real (despegue, de FR24).
+// - Tiempo de vuelo: programado (llegada programada − salida programada del origen).
 function detailsHtml(turn) {
   const { a, d } = turn;
-  if (!d) return "";
-  const dSched = d.sched ? d.sched.ms : d.t;
-  const late = a && a.sched && a.t > a.sched.ms;
-  const short = late && d.t - a.t < 30 * 60e3;
-  const embarque = short ? `${clockText(d.t - 10 * 60e3)} <em>estimado</em>` : clockText(dSched - 15 * 60e3);
-  const items = [["Cierre muelle", clockText(dSched - 60 * 60e3)], ["Cierre embarque", embarque, true],
-    ["Previsión stand", turn.stand], ["Puerta", d.gate]].filter(([, v]) => v);
-  return `<div class="info">${items.map(([k, v, html]) => `<div><span>${k}</span><b>${html ? v : esc(v)}</b></div>`).join("")}</div>`;
+  const items = [];
+  if (a) {
+    const out = a.originSched;
+    const parts = [out ? `Prog. ${clockText(out)}` : "", a.takeoff ? `Real ${clockText(a.takeoff)}` : ""].filter(Boolean);
+    if (parts.length) items.push([`Salida de ${a.other}`, parts.join(" · ")]);
+    if (out && a.sched && a.sched.ms > out) items.push(["Tiempo de vuelo", `${fmtDur(Math.round((a.sched.ms - out) / 60000))} (prog.)`]);
+  }
+  if (d) {
+    const dSched = d.sched ? d.sched.ms : d.t;
+    const late = a && a.sched && a.t > a.sched.ms;
+    const short = late && d.t - a.t < 30 * 60e3;
+    const embarque = short ? `${clockText(d.t - 10 * 60e3)} <em>estimado</em>` : clockText(dSched - 15 * 60e3);
+    items.push(["Cierre muelle", clockText(dSched - 60 * 60e3)], ["Cierre embarque", embarque, true],
+      ["Previsión stand", turn.stand], ["Puerta", d.gate]);
+  }
+  const shown = items.filter(([, v]) => v);
+  if (!shown.length) return "";
+  return `<div class="info">${shown.map(([k, v, html]) => `<div><span>${esc(k)}</span><b>${html ? v : esc(v)}</b></div>`).join("")}</div>`;
 }
 
 // Buscador: sin tildes, mayúsculas, espacios ni guiones («eiift» encuentra EI-IFT, «colonia» encuentra CGN).
