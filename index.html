@@ -221,7 +221,7 @@
   <div class="wrap">
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
-    <span id="appVersion">v1.37 &middot; 14/12/2026 18:19</span>
+    <span id="appVersion">v1.38 &middot; 14/12/2026 18:52</span>
   </div>
 </footer>
 <script>
@@ -799,7 +799,14 @@ function cardHtml(turn, c, now) {
     // Enlace al MAPA de Flightradar24 con el vuelo de llegada (v1.34): desde la v1.36, solo mientras está
     // VOLANDO (tarjeta morada) y FR24 ya tiene el vuelo
     // (despegado o recién aterrizado); antes no hay nada que ver en el mapa.
-    const link = isArr && x.fr24Live && c.chip === "air" ? ` <a class="fr24" href="https://www.flightradar24.com/${esc(x.fr24Live)}" target="_blank" rel="noopener" title="Ver el vuelo en el mapa de Flightradar24">Mapa ↗</a>` : "";
+    // v1.38 (PRUEBA TEMPORAL): enlaces A/B/C con otros formatos para ver cuál abre el avión en la app de FR24 del iPhone.
+    const fr = (href, txt, tip) => ` <a class="fr24" href="https://www.flightradar24.com/${href}" target="_blank" rel="noopener" title="${tip}">${txt}</a>`;
+    const cs = x.fr24Live ? x.fr24Live.split("/")[0] : "";
+    const link = isArr && x.fr24Live && c.chip === "air"
+      ? fr(esc(x.fr24Live), "Mapa ↗", "Ver el vuelo en el mapa de Flightradar24") + fr(esc(cs), "A", "Prueba A: solo indicativo") +
+        fr("data/flights/" + esc(x.no.toLowerCase()), "B", "Prueba B: página del vuelo") +
+        (x.reg ? fr("data/aircraft/" + esc(x.reg.toLowerCase()), "C", "Prueba C: página del avión") : "")
+      : "";
     if (!x.sched) return `<span class="h">${esc(x.hm)}</span><span class="n">${esc(x.no)} ${verb}${link}</span>`;
     const real = isArr ? hasLanded(x, now) : hasLeft(x, now);
     const diff = Math.round((x.t - x.sched.ms) / 60000);
