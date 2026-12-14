@@ -256,7 +256,7 @@
   <div class="wrap">
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
-    <span id="appVersion">v1.41 &middot; 14/12/2026 19:30</span>
+    <span id="appVersion">v1.42 &middot; 14/12/2026 20:45</span>
   </div>
 </footer>
 <div id="gridModal" class="modal hidden"></div>
@@ -311,8 +311,12 @@ const estKnown = (x, now) => x.dir !== "arr" || x.status === "Arrived" ||
   (!x.notOff && (!!x.takeoff || !!x.airborne || IN_AIR.includes(x.status) || hasLanded(x, now)));
 // Hora con la que se cuenta (cuenta atrás, orden): la estimada si es fiable; si no, la programada.
 const useT = (x, now) => (x.sched && !estKnown(x, now) ? x.sched.ms : x.t);
-// Una salida que según Flightradar24 aún no ha despegado (overdue) no se da por salida aunque pase su hora.
-const hasLeft = (d, now) => d.status === "Departed" || (!d.overdue && d.t <= now && !NOT_GONE.includes(d.status));
+// Salida hecha: si lo dice AeroDataBox («Departed») o Flightradar24 vio el despegue (applyFr24 la pasa a
+// «Departed»). Desde la v1.42, sin esa confirmación solo se da por salida 20 min después de su hora (antes,
+// nada más pasar la hora: el FR1305 a PMI salía como «Salió» estando aún en tierra). Si Flightradar24 dice
+// que aún no ha despegado (overdue), no se da por salida aunque pase el tiempo.
+const LEFT_GRACE = 20 * 60e3;
+const hasLeft = (d, now) => d.status === "Departed" || (!d.overdue && d.t + LEFT_GRACE <= now && !NOT_GONE.includes(d.status));
 const plannedAt = (x) => (x.sched ? x.sched.ms : x.t); // hora programada (o la que haya)
 
 const $ = (id) => document.getElementById(id);
@@ -790,7 +794,8 @@ function classify(turn, now) {
   if (!d && (!a.reg || turn.left)) return { kind: "done", chip: "done", label: `Llegó ${a.hm}`, sort: -a.t };
   // Solo salida y sin matrícula: no se sabe si el avión ya está.
   // Ya debería haber salido y Flightradar24 dice que aún no ha despegado.
-  const pending = d && d.overdue ? (d.taxi ? "Saliendo" : `Sin salir · est. ${d.hm}`) : "";
+  const pending = d && d.overdue ? (d.taxi ? "Saliendo" : `Sin salir · est. ${d.hm}`)
+    : d && d.t <= now ? "Salida sin confirmar" : ""; // pasó su hora y aún nadie confirma el despegue
   if (!a && !d.reg) {
     const m = min(d.t - now);
     return { kind: "next", chip: "next", label: pending || (m < 60 ? `Sale en ${m} min` : `Sale ${d.hm}`), sort: d.t };
