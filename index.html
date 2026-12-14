@@ -105,7 +105,9 @@
   .times .t.r { align-items: flex-end; text-align: right; }
   .times .h { font-size: 20px; font-weight: 600; }
   .times .n { font-size: 12.5px; color: var(--muted); }
-  .times .p { font-size: 12px; font-weight: 600; color: var(--soft); margin-top: 1px; } /* hora programada, si hay retraso */
+  .times .e { font-size: 13px; font-weight: 600; color: var(--sky); } /* real o estimada, debajo de la programada */
+  .times .e.late { color: var(--red); }
+  .times .e.early { color: #86efac; }
   .times .late { color: var(--red); }
   .bar { flex: 1; height: 6px; border-radius: 999px; background: var(--line); overflow: hidden; }
   .bar span { display: block; height: 100%; border-radius: 999px; background: var(--sky); }
@@ -180,7 +182,7 @@
   <div class="wrap">
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
-    <span id="appVersion">v1.28 &middot; 14/12/2026 13:33</span>
+    <span id="appVersion">v1.29 &middot; 14/12/2026 13:56</span>
   </div>
 </footer>
 <script>
@@ -734,12 +736,19 @@ function cardHtml(turn, c, now) {
   const side = (x, isArr) => {
     if (!x) return `<span class="h">—</span><span class="n">${isArr ? "sin llegada" : "sin salida"}</span>`;
     const verb = isArr ? (c.kind === "next" ? "llega" : "llegó") : (c.kind === "done" ? "salió" : "sale");
-    const late = x.late >= 5 ? ` · <span class="late">+${x.late}</span>` : "";
-    // Con retraso en la escala, también la hora programada de cada lado (desde la v1.27).
-    const progHtml = delayed && x.sched ? `<span class="p">Prog. ${esc(clockText(x.sched.ms))}</span>` : "";
-    return `<span class="h${x.late >= 5 ? " late" : ""}">${esc(x.hm)}</span><span class="n">${esc(x.no)} ${verb}${late}</span>${progHtml}`;
+    // Desde la v1.29: en grande SIEMPRE la hora programada (STA / STD); debajo, en pequeño y de color, la
+    // real (ya llegó / ya salió) o la estimada si es distinta: rojo si va 5 min o más tarde, verde si va
+    // 5 min o más antes, azul si va en hora.
+    if (!x.sched) return `<span class="h">${esc(x.hm)}</span><span class="n">${esc(x.no)} ${verb}</span>`;
+    const real = isArr ? hasLanded(x, now) : hasLeft(x, now);
+    const diff = Math.round((x.t - x.sched.ms) / 60000);
+    let est = "";
+    if (real || diff !== 0) {
+      const tone = diff >= 5 ? " late" : diff <= -5 ? " early" : "";
+      est = `<span class="e${tone}">${real ? "Real" : "Est."} ${esc(x.hm)}${diff ? ` · ${diff > 0 ? "+" : "−"}${Math.abs(diff)}` : ""}</span>`;
+    }
+    return `<span class="h">${esc(clockText(x.sched.ms))}</span>${est}<span class="n">${esc(x.no)} ${verb}</span>`;
   };
-  const delayed = [a, d].some((x) => x && x.sched && (x.late >= 5 || x.overdue));
   const airlines = [a, d].filter(Boolean).filter((x, i, arr) => arr.findIndex((y) => y.alCode === x.alCode) === i);
   const airlineHtml = airlines.map((x) =>
     `<span class="al"><span class="al-code" style="background:${airlineColor(x.alCode)}">${esc(x.alCode)}</span>${esc(x.alName || x.alCode)}</span>`).join("");
