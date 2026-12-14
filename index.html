@@ -108,6 +108,8 @@
   .times .e { font-size: 13px; font-weight: 600; color: var(--sky); } /* real o estimada, debajo de la programada */
   .times .e.late { color: var(--red); }
   .times .e.early { color: #86efac; }
+  .times .fr24 { color: var(--sky); font-weight: 600; text-decoration: none; margin-left: 4px; white-space: nowrap; } /* enlace a Flightradar24 */
+  .times .fr24:active { opacity: .6; }
   .times .late { color: var(--red); }
   .bar { flex: 1; height: 6px; border-radius: 999px; background: var(--line); overflow: hidden; }
   .bar span { display: block; height: 100%; border-radius: 999px; background: var(--sky); }
@@ -182,7 +184,7 @@
   <div class="wrap">
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
-    <span id="appVersion">v1.32 &middot; 14/12/2026 15:38</span>
+    <span id="appVersion">v1.33 &middot; 14/12/2026 16:52</span>
   </div>
 </footer>
 <script>
@@ -395,6 +397,7 @@ function applyFr24(wanted) {
       continue;
     }
     if (!isNaN(takeoff) && x.takeoff !== takeoff) { x.takeoff = takeoff; changed = true; } // despegue del origen (desplegable)
+    if (r.fr24_id && r.callsign) x.fr24Live = `${r.callsign}/${r.fr24_id}`; // enlace al vuelo en directo en FR24
     if (x.status === "Arrived") continue;
     const landed = Date.parse(r.datetime_landed || "");
     if (!isNaN(landed)) {
@@ -463,7 +466,7 @@ function guessedDepartures(flights, now) {
 async function addRegsFromFR24(flights, onStep) {
   const now = Date.now();
   const age = (no) => { const c = fr24Cache.get(no); return c ? now - c.at : Infinity; };
-  const slim = (r) => ({ flight: r.flight, reg: r.reg, datetime_takeoff: r.datetime_takeoff, first_seen: r.first_seen,
+  const slim = (r) => ({ flight: r.flight, reg: r.reg, fr24_id: r.fr24_id, callsign: r.callsign, datetime_takeoff: r.datetime_takeoff, first_seen: r.first_seen,
     datetime_landed: r.datetime_landed, flight_ended: r.flight_ended });
   // Desde cuándo buscar: llegadas, FR_LOOKBACK_H antes; salidas, 3 h antes de su hora.
   const since = (x) => (x.dir === "arr" ? x.t - FR_LOOKBACK_H * 3600e3 : x.t0 - 3 * 3600e3);
@@ -741,7 +744,9 @@ function cardHtml(turn, c, now) {
     // Desde la v1.29: en grande SIEMPRE la hora programada (STA / STD); debajo, en pequeño y de color, la
     // real (ya llegó / ya salió) o la estimada si es distinta: rojo si va 5 min o más tarde, verde si va
     // 5 min o más antes, azul si va en hora.
-    if (!x.sched) return `<span class="h">${esc(x.hm)}</span><span class="n">${esc(x.no)} ${verb}</span>`;
+    // Enlace a Flightradar24 del vuelo de llegada (v1.33): el vuelo en directo si FR24 ya lo tiene; si no, su página.
+    const link = isArr && /^[A-Z0-9]{2}\d+$/.test(x.no) ? ` <a class="fr24" href="https://www.flightradar24.com/${x.fr24Live ? esc(x.fr24Live) : "data/flights/" + esc(x.no.toLowerCase())}" target="_blank" rel="noopener" title="Ver en Flightradar24">FR24 ↗</a>` : "";
+    if (!x.sched) return `<span class="h">${esc(x.hm)}</span><span class="n">${esc(x.no)} ${verb}${link}</span>`;
     const real = isArr ? hasLanded(x, now) : hasLeft(x, now);
     const diff = Math.round((x.t - x.sched.ms) / 60000);
     let est = "";
@@ -749,7 +754,7 @@ function cardHtml(turn, c, now) {
       const tone = diff >= 5 ? " late" : diff <= -5 ? " early" : "";
       est = `<span class="e${tone}">${real ? "Real" : "Est."} ${esc(x.hm)}${diff ? ` · ${diff > 0 ? "+" : "−"}${Math.abs(diff)}` : ""}</span>`;
     }
-    return `<span class="h">${esc(clockText(x.sched.ms))}</span>${est}<span class="n">${esc(x.no)} ${verb}</span>`;
+    return `<span class="h">${esc(clockText(x.sched.ms))}</span>${est}<span class="n">${esc(x.no)} ${verb}${link}</span>`;
   };
   const airlines = [a, d].filter(Boolean).filter((x, i, arr) => arr.findIndex((y) => y.alCode === x.alCode) === i);
   const airlineHtml = airlines.map((x) =>
