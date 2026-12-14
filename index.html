@@ -256,7 +256,7 @@
   <div class="wrap">
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
-    <span id="appVersion">v1.52 &middot; 14/12/2026 22:38</span>
+    <span id="appVersion">v1.53 &middot; 14/12/2026 22:43</span>
   </div>
 </footer>
 <div id="gridModal" class="modal hidden"></div>
@@ -350,7 +350,7 @@ async function fetchFlights(code) {
     throw new Error(`${why} (${res.status}${detail ? ": " + detail : ""})`);
   }
   const j = await res.json();
-  return { arrivals: j.arrivals || [], departures: j.departures || [] };
+  return { arrivals: j.arrivals || [], departures: j.departures || [], partial: !!j.partial };
 }
 
 // Hora en formato nuevo ({utc, local}) o antiguo (xxxTimeUtc / xxxTimeLocal).
@@ -1033,7 +1033,8 @@ function render() {
   const all = q ? shown.filter((x) => turnText(x.t).includes(q)) : shown;
   const count = (k) => all.filter((x) => x.c.kind === k).length;
   const air = all.filter((x) => x.c.chip === "air").length;
-  $("summary").textContent = `${q ? `${all.length} de ${shown.length}` : all.length} escalas · ${count("ground")} en tierra · ${air} volando · ${count("next") - air} próximas · ${count("done")} hechas`;
+  $("summary").textContent = `${q ? `${all.length} de ${shown.length}` : all.length} escalas · ${count("ground")} en tierra · ${air} volando · ${count("next") - air} próximas · ${count("done")} hechas`
+    + (state.day === "manana" && state.partial ? " · Lista incompleta: FlightAware carga todos los vuelos de mañana a las 00:35" : "");
   // La línea «Ahora» va antes de la primera escala que todavía no ha empezado.
   const cut = all.findIndex((x) => x.at > now);
   const nowLine = `<div class="now-line" id="nowLine"><span>Ahora · ${clockText(now)}</span></div>`;
@@ -1122,6 +1123,7 @@ async function load() {
     if (code !== state.airport || day !== state.day) return;
     state.grid = grid; // se cambió de aeropuerto mientras cargaba
     const flights = normalizeAll(raw);
+    state.partial = raw.partial; // mañana antes de las 00:35: FlightAware aún no tiene todos los vuelos
     state.frNote = "";
     state.data = buildTurns(flights);
     state.flights = flights;
