@@ -221,7 +221,7 @@
   <div class="wrap">
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
-    <span id="appVersion">v1.36 &middot; 14/12/2026 17:34</span>
+    <span id="appVersion">v1.37 &middot; 14/12/2026 18:19</span>
   </div>
 </footer>
 <script>
@@ -267,7 +267,14 @@ const IN_AIR = ["EnRoute", "Departed", "Approaching"]; // estados de una llegada
 
 // ¿Ha aterrizado / ha salido ya? (lo mismo que usa la tarjeta). Pasada su hora estimada se da por hecho,
 // salvo que Flightradar24 diga que sigue volando o que el estado diga lo contrario.
-const hasLanded = (a, now) => a.status === "Arrived" || (a.t <= now && !NOT_LANDING.includes(a.status) && !a.airborne);
+const hasLanded = (a, now) => a.status === "Arrived" || (a.t <= now && !NOT_LANDING.includes(a.status) && !a.airborne && !a.notOff);
+// ¿Es fiable la hora estimada? En las salidas, siempre. En las llegadas, solo cuando el avión ya despegó
+// del origen (o ya aterrizó): antes, la «estimada» de AeroDataBox es solo la salida programada más el
+// tiempo de vuelo típico, así que se muestra solo la STA (desde la v1.37).
+const estKnown = (x, now) => x.dir !== "arr" || x.status === "Arrived" ||
+  (!x.notOff && (!!x.takeoff || !!x.airborne || IN_AIR.includes(x.status) || hasLanded(x, now)));
+// Hora con la que se cuenta (cuenta atrás, orden): la estimada si es fiable; si no, la programada.
+const useT = (x, now) => (x.sched && !estKnown(x, now) ? x.sched.ms : x.t);
 // Una salida que según Flightradar24 aún no ha despegado (overdue) no se da por salida aunque pase su hora.
 const hasLeft = (d, now) => d.status === "Departed" || (!d.overdue && d.t <= now && !NOT_GONE.includes(d.status));
 const plannedAt = (x) => (x.sched ? x.sched.ms : x.t); // hora programada (o la que haya)
@@ -418,6 +425,12 @@ function applyFr24(wanted) {
     // «Sigue volando» / «aún no ha salido» solo valen si el dato es reciente.
     const fresh = now - ((fr24Cache.get(x.no) || {}).at || 0) < 10 * 60e3;
     if (x.dir === "dep" && depPending(x, r, fresh, now)) changed = true;
+    if (x.dir === "arr" && x.status !== "Arrived") {
+      // Llegada que, según una consulta reciente a FR24, aún no ha despegado del origen (v1.37).
+      const askedAt = (fr24Cache.get(x.no) || {}).at || 0;
+      const notOff = now - askedAt < 15 * 60e3 && (!r || isNaN(Date.parse(r.datetime_takeoff || "")));
+      if (!!x.notOff !== notOff) { x.notOff = notOff; changed = true; }
+    }
     if (!r) continue;
     // La matrícula real de Flightradar24 manda sobre la prevista de AeroDataBox o la deducida.
     if (r.reg) {
@@ -722,12 +735,13 @@ function classify(turn, now) {
   const one = a || d;
   if (CANCELLED.includes(one.status)) return { kind: one.t > now ? "next" : "done", chip: "cancel", label: "Cancelado", sort: one.t > now ? one.t : -one.t };
   if (a && !landed) {
-    const m = min(a.t - now);
-    const when = a.t <= now ? "retrasado" : m < 60 ? `llega en ${m} min` : `llega ${a.hm}`;
+    const at = useT(a, now), ahm = clockText(at);
+    const m = min(at - now);
+    const when = at <= now ? "retrasado" : m < 60 ? `llega en ${m} min` : `llega ${ahm}`;
     // Volando: el avión ya despegó del origen y viene hacia aquí (morado).
-    if (a.status !== "Diverted" && (a.airborne || IN_AIR.includes(a.status))) return { kind: "next", chip: "air", label: `Volando · ${when}`, sort: a.t };
-    const label = a.status === "Diverted" ? "Desviado" : a.t <= now ? "En vuelo · retrasado" : m < 60 ? `Llega en ${m} min` : `Llega ${a.hm}`;
-    return { kind: "next", chip: "next", label, sort: a.t };
+    if (a.status !== "Diverted" && (a.airborne || (IN_AIR.includes(a.status) && !a.notOff))) return { kind: "next", chip: "air", label: `Volando · ${when}`, sort: a.t };
+    const label = a.status === "Diverted" ? "Desviado" : at <= now ? (a.notOff ? "Sin despegar" : "En vuelo · retrasado") : m < 60 ? `Llega en ${m} min` : `Llega ${ahm}`;
+    return { kind: "next", chip: "next", label, sort: at };
   }
   if (d && gone) return { kind: "done", chip: "done", label: `Salió ${d.hm}`, sort: -d.t };
   // Solo llegada, ya aterrizada y sin matrícula: no se sabe si sigue en el aeropuerto.
@@ -790,7 +804,10 @@ function cardHtml(turn, c, now) {
     const real = isArr ? hasLanded(x, now) : hasLeft(x, now);
     const diff = Math.round((x.t - x.sched.ms) / 60000);
     let est = "";
-    if (real || diff !== 0) {
+    if (isArr && !estKnown(x, now)) {
+      // Aún no ha despegado: sin estimada. Si ya pasó su salida programada del origen (+10 min), aviso en rojo.
+      if (x.notOff && x.originSched && now > x.originSched + 10 * 60e3) est = `<span class="e late">Sin despegar · prog. ${esc(clockText(x.originSched))}</span>`;
+    } else if (real || diff !== 0) {
       const tone = diff >= 5 ? " late" : diff <= -5 ? " early" : "";
       est = `<span class="e${tone}">${real ? "Real" : "Est."} ${esc(x.hm)}${diff ? ` · ${diff > 0 ? "+" : "−"}${Math.abs(diff)}` : ""}</span>`;
     }
@@ -947,14 +964,14 @@ function dashHtml(shown, now) {
     if (t.a && !CANCELLED.includes(t.a.status) && !hasLanded(t.a, now)) moves.push({ x: t.a, arr: true, t });
     if (t.d && !CANCELLED.includes(t.d.status) && !hasLeft(t.d, now)) moves.push({ x: t.d, arr: false, t });
   }
-  moves.sort((p, q) => p.x.t - q.x.t);
-  const late = moves.filter((m) => m.x.late >= 15).sort((p, q) => q.x.late - p.x.late);
+  moves.sort((p, q) => useT(p.x, now) - useT(q.x, now));
+  const late = moves.filter((m) => m.x.late >= 15 && estKnown(m.x, now)).sort((p, q) => q.x.late - p.x.late);
   const row = (m) => {
     const x = m.x, sched = x.sched ? clockText(x.sched.ms) : x.hm;
     const tone = x.late >= 5 ? " late" : x.late <= -5 ? " early" : "";
-    const est = x.sched && x.t !== x.sched.ms ? `<span class="e${tone}">${esc(x.hm)}</span>` : "";
+    const est = x.sched && x.t !== x.sched.ms && estKnown(x, now) ? `<span class="e${tone}">${esc(x.hm)}</span>` : "";
     return `<li><button type="button" class="go" data-go="${esc(turnKey(m.t))}"><span class="hh">${esc(sched)}</span>${est}` +
-      `<span class="what">${esc(x.no)} ${m.arr ? "llega de" : "sale a"} ${esc(x.other)}</span>${x.late >= 15 ? `<span class="e late">+${x.late}</span>` : ""}</button></li>`;
+      `<span class="what">${esc(x.no)} ${m.arr ? "llega de" : "sale a"} ${esc(x.other)}</span>${x.late >= 15 && estKnown(x, now) ? `<span class="e late">+${x.late}</span>` : ""}</button></li>`;
   };
 
   return `<h2>Resumen del día</h2>
