@@ -256,7 +256,7 @@
   <div class="wrap">
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
-    <span id="appVersion">v1.46 &middot; 14/12/2026 22:04</span>
+    <span id="appVersion">v1.47 &middot; 14/12/2026 22:14</span>
   </div>
 </footer>
 <div id="gridModal" class="modal hidden"></div>
@@ -641,7 +641,7 @@ function buildTurns(flights) {
   // Estimada de salida (v1.44): se recalcula cada vez desde su hora base.
   for (const d of dep) if (d.status !== "Departed" && !d.overdue && d.t !== d.t0) { d.t = d.t0; d.hm = clockText(d.t0); d.late = d.sched ? Math.round((d.t0 - d.sched.ms) / 60000) : 0; }
   // Matrículas de la parrilla: se quitan siempre y se vuelven a poner solo en «Modo parrilla» (v1.41).
-  for (const x of arr.concat(dep)) if (x.regFrom === "parrilla") { x.reg = ""; x.regFrom = ""; }
+  for (const x of arr.concat(dep)) { if (x.regFrom === "parrilla") { x.reg = ""; x.regFrom = ""; } x.gridClash = null; }
   const gridTurns = state.mode === "parrilla" ? applyGrid(arr, dep) : [];
   const inGrid = new Set(gridTurns.flatMap((t) => [t.a, t.d]).filter(Boolean));
   inferRegs(arr, dep);
@@ -909,6 +909,7 @@ function cardHtml(turn, c, now) {
       <div class="head"><h3 class="route">${esc(route)}</h3><span class="chip ${c.chip}">${esc(c.label)}</span></div>
       <div class="reg">${PLANE}<span>${reg ? `Matrícula <strong>${esc(reg)}</strong>${((a && a.reg) ? a : d).regFrom === "deducida" ? ` <span class="ded">(deducida)</span>` : ((a && a.reg) ? a : d).regFrom === "parrilla" ? ` <span class="ded">(parrilla)</span>` : ""}` : "Matrícula sin asignar"}${model ? " · " + esc(model) : ""}</span></div>
       ${turn.grid ? gridHtml(turn) : ""}
+      ${[a, d].filter((x) => x && x.gridClash).map((x) => `<div class="guess swap">${esc(x.no)}: la parrilla dice ${esc(x.gridClash.reg)}, FR24 ve ${esc(x.reg)} (manda FR24)${x.gridClash.stand ? ` · Stand ${esc(x.gridClash.stand)}` : ""}${x.gridClash.group ? ` · Grupo ${esc(x.gridClash.group)}` : ""}</div>`).join("")}
       ${turn.byNumber ? `<div class="guess">Unida por nº de vuelo</div>` : ""}
       ${turn.forecast ? `<div class="guess">Previsión · el ${esc(dayLabel(turn.forecast.date))} el avión del ${esc(turn.forecast.arrNo)} hizo esta salida${turn.grid ? (turn.a && turn.a.no === turn.forecast.arrNo ? " · coincide con la parrilla" : " · la parrilla dice otra cosa") : ""}</div>` : ""}
       ${turn.swap ? `<div class="guess swap">Cambio de avión · estaba previsto ${esc(turn.swap.no)} a ${esc(turn.swap.other)}</div>` : ""}
@@ -1164,15 +1165,25 @@ function applyGrid(arr, dep) {
   const find = (list, no) => (no ? list.find((x) => x.no === no && !used.has(x) && !CANCELLED.includes(x.status)) : null) || null;
   const turns = [];
   for (const row of rows) {
-    const a = find(arr, row.in), d = find(dep, row.out);
+    let a = find(arr, row.in), d = find(dep, row.out);
+    // Las matrículas de FR24 mandan SIEMPRE (v1.47): si FR24 ve en un vuelo otro avión que el de la parrilla,
+    // ese vuelo sale de la fila y se une como en «Escalas», por su matrícula real. La tarjeta lo avisa.
+    const moved = [];
+    for (const x of [a, d]) if (x && x.regFrom === "FR24" && row.reg && x.reg !== row.reg) {
+      x.gridClash = { reg: row.reg, stand: x.dir === "dep" ? row.stand : "", group: row.group };
+      moved.push({ no: x.no, reg: x.reg });
+    }
+    if (a && a.gridClash) a = null;
+    if (d && d.gridClash) d = null;
+    // Sin matrícula en la parrilla: si FR24 ve aviones distintos en la llegada y en la salida, van por separado.
+    if (a && d && a.regFrom === "FR24" && d.regFrom === "FR24" && a.reg !== d.reg) {
+      for (const x of [a, d]) { used.add(x); }
+      turns.push({ a, d: null, grid: row }, { a: null, d, grid: row });
+      continue;
+    }
     if (!a && !d) continue;
     for (const x of [a, d]) if (x) { used.add(x); if (row.reg && x.regFrom !== "FR24") { x.reg = row.reg; x.regFrom = "parrilla"; } }
-    const diff = [a, d].filter((x) => x && x.regFrom === "FR24" && row.reg && x.reg !== row.reg).map((x) => ({ no: x.no, reg: x.reg }));
-    const extra = diff.length ? { gridDiff: diff } : {};
-    // FR24 ve aviones distintos en la llegada y en la salida: esa pareja de la parrilla no vale, van por separado.
-    if (a && d && a.regFrom === "FR24" && d.regFrom === "FR24" && a.reg !== d.reg) {
-      turns.push({ a, d: null, grid: row, ...extra }, { a: null, d, grid: row, ...extra });
-    } else turns.push({ a, d, grid: row, ...extra });
+    turns.push({ a, d, grid: row, ...(moved.length ? { gridDiff: moved } : {}) });
   }
   // La previsión por días anteriores (v1.28) también se ve en las tarjetas de la parrilla (v1.43): coincida o no.
   for (const t of turns) { const f = t.d && state.forecast[t.d.no]; if (f && f.arrNo) t.forecast = f; }
@@ -1183,7 +1194,7 @@ function gridHtml(turn) {
   const g = turn.grid;
   const bits = [g.stand ? `Stand <b>${esc(g.stand)}</b>` : "", g.group ? `Grupo <b>${esc(g.group)}</b>` : ""].filter(Boolean);
   const diff = (turn.gridDiff || []).map((x) =>
-    `<div class="guess swap">FR24 ve ${esc(x.reg)} en el ${esc(x.no)} · la parrilla dice ${esc(g.reg)}</div>`).join("");
+    `<div class="guess swap">FR24 ve ${esc(x.reg)} en el ${esc(x.no)} (la parrilla dice ${esc(g.reg)}): va en otra tarjeta</div>`).join("");
   const stays = turn.a && !turn.d && !g.out ? " · el avión se queda" : !turn.a && turn.d && !g.in ? " · avión ya en tierra" : "";
   return `<div class="pg"><span class="pg-tag">Parrilla</span>${bits.join(" · ")}${esc(stays)}</div>${diff}`;
 }
