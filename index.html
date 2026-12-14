@@ -168,19 +168,6 @@
 
 <main>
   <div class="wrap">
-    <section id="setup" class="setup hidden">
-      <h2>Claves de las API</h2>
-      <p>La app pide los vuelos a AeroDataBox a través de RapidAPI. Escribe tu clave (<em>X-RapidAPI-Key</em>). Se guarda solo en este dispositivo.</p>
-      <p>Si no tienes, suscríbete a AeroDataBox en <a href="https://rapidapi.com/aedbx-aedbx/api/aerodatabox" target="_blank" rel="noopener">rapidapi.com</a> y copia la clave.</p>
-      <label class="field" for="keyInput">Clave de RapidAPI
-        <input id="keyInput" type="password" autocomplete="off" spellcheck="false">
-      </label>
-      <p>Opcional: con un token de la API de <strong>Flightradar24</strong> la app busca las matrículas que AeroDataBox no da, en las llegadas que ya han despegado (cada vuelo una sola vez). Gasta créditos de tu plan (unos 1–2 por vuelo).</p>
-      <label class="field" for="frInput">Token de Flightradar24 (opcional)
-        <input id="frInput" type="password" autocomplete="off" spellcheck="false">
-      </label>
-      <div><button id="keySave" class="btn primary" type="button">Guardar y cargar vuelos</button></div>
-    </section>
     <div id="status" class="msg hidden" role="status"></div>
     <div id="list"></div>
   </div>
@@ -190,8 +177,7 @@
   <div class="wrap">
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
-    <button id="keyChange" class="btn" type="button">Clave API</button>
-    <span id="appVersion">v1.22 &middot; 14/12/2026 03:30</span>
+    <span id="appVersion">v1.23 &middot; 14/12/2026 03:43</span>
   </div>
 </footer>
 <script>
@@ -199,11 +185,11 @@
 // Escalas de hoy: pide a AeroDataBox (RapidAPI) las llegadas y salidas de un aeropuerto
 // y une cada llegada con la siguiente salida del mismo avión (misma matrícula).
 
-const API_HOST = "aerodatabox.p.rapidapi.com";
-const KEY_STORE = "escalas.key";
-const FR_STORE = "escalas.fr24";
-// Ventana de consulta (una sola consulta: AeroDataBox admite menos de 12 h): 3 h antes y 8 h 55 min después.
-const BEFORE_MIN = 3 * 60, AFTER_MIN = 8 * 60 + 55;
+// Desde la v1.23 la app pide los datos al intermediario de Cloudflare (carpeta 4-proxy-cloudflare), que guarda
+// las claves de AeroDataBox y Flightradar24 y una caché compartida: la web no pide ninguna clave.
+const WORKER = "https://escalas.escalas-proxy.workers.dev";
+const OLD_STORES = ["escalas.key", "escalas.fr24", "escalas.airport", "escalas.fr24day"]; // claves y datos de versiones anteriores
+// La ventana de consulta (3 h antes y 8 h 55 min después: una sola consulta de AeroDataBox) la decide el Worker.
 const KEEP_PAST_H = 3; // las escalas terminadas hace más de 3 h no se muestran
 
 const AIRPORTS = {
@@ -242,22 +228,13 @@ let state = { airport: "SVQ", q: "", scrollToNow: false, open: new Set(), data: 
 
 // ---------- Datos de la API ----------
 
-function localStamp(d) {
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
-async function fetchFlights(code, key) {
-  const now = new Date();
-  const from = localStamp(new Date(now.getTime() - BEFORE_MIN * 60e3));
-  const to = localStamp(new Date(now.getTime() + AFTER_MIN * 60e3));
-  const url = `https://${API_HOST}/flights/airports/iata/${code}/${from}/${to}` +
-    "?withLeg=false&direction=Both&withCancelled=true&withCodeshared=false&withCargo=false&withPrivate=false&withLocation=false";
-  const res = await fetch(url, { headers: { "X-RapidAPI-Key": key, "X-RapidAPI-Host": API_HOST } });
+async function fetchFlights(code) {
+  const res = await fetch(`${WORKER}/vuelos?ap=${code}`);
   if (res.status === 204) return { arrivals: [], departures: [] };
   if (!res.ok) {
     let detail = "";
-    try { const j = await res.json(); detail = j.message || j.Message || ""; } catch (e) { /* sin cuerpo */ }
-    const why = res.status === 401 || res.status === 403 ? "La clave no es válida o no estás suscrito a AeroDataBox."
+    try { const t = await res.text(); try { const j = JSON.parse(t); detail = j.message || j.Message || ""; } catch (e) { detail = t.slice(0, 120); } } catch (e) { /* sin cuerpo */ }
+    const why = res.status === 401 || res.status === 403 ? "La clave de AeroDataBox del servidor no es válida."
       : res.status === 429 ? "Has llegado al límite de consultas de tu plan."
       : res.status === 400 ? "El código de aeropuerto o la consulta no son válidos."
       : res.status === 404 ? "No se ha encontrado ese aeropuerto."
@@ -321,7 +298,6 @@ function normalizeAll(raw) {
 // Flightradar24 (resumen de vuelos «light», filtrado por número de vuelo: se paga por vuelo devuelto).
 // Lo ya conseguido se guarda 24 h en el dispositivo, para no volver a pagarlo al actualizar o reabrir.
 
-const FR24_API = "https://fr24api.flightradar24.com/api/flight-summary/light";
 const FR_CACHE_STORE = "escalas.fr24cache";
 const iso = (ms) => new Date(ms).toISOString().slice(0, 19);
 // número de vuelo → { records, at }. Se guarda en el dispositivo 24 h, para no volver a pagar al reabrir la app.
@@ -340,14 +316,15 @@ function saveFr24Cache() {
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function fr24Summary(token, numbers, fromMs, toMs) {
-  const url = `${FR24_API}?flight_datetime_from=${iso(fromMs)}&flight_datetime_to=${iso(toMs)}&flights=${numbers.join(",")}`;
+// Pasa por el Worker, que guarda el token y comparte entre todos los vuelos ya consultados.
+async function fr24Summary(numbers, fromMs) {
+  const url = `${WORKER}/fr24?flights=${numbers.join(",")}&from=${iso(fromMs)}`;
   for (let attempt = 0; ; attempt++) {
-    const res = await fetch(url, { headers: { Authorization: `Bearer ${token}`, "Accept-Version": "v1", Accept: "application/json" } });
+    const res = await fetch(url);
     if (res.ok) return (await res.json()).data || [];
     // El plan básico limita las consultas seguidas: pide esperar (15 s) y se reintenta.
     if (res.status === 429 && attempt < 4) { await wait(16000); continue; }
-    const why = res.status === 401 || res.status === 403 ? "token no válido" : res.status === 402 ? "sin créditos"
+    const why = res.status === 401 || res.status === 403 ? "token del servidor no válido" : res.status === 402 ? "sin créditos"
       : res.status === 429 ? "demasiadas consultas, prueba en un minuto" : `error ${res.status}`;
     throw new Error(`Flightradar24: ${why}`);
   }
@@ -421,7 +398,7 @@ function orphanDepartures(flights, now) {
 }
 
 // onStep(hechas, total) se llama tras cada tanda, para ir pintando la lista con lo conseguido.
-async function addRegsFromFR24(flights, token, onStep) {
+async function addRegsFromFR24(flights, onStep) {
   const now = Date.now();
   const age = (no) => { const c = fr24Cache.get(no); return c ? now - c.at : Infinity; };
   const slim = (r) => ({ flight: r.flight, reg: r.reg, datetime_takeoff: r.datetime_takeoff, first_seen: r.first_seen,
@@ -438,7 +415,7 @@ async function addRegsFromFR24(flights, token, onStep) {
     for (let i = 0; i < nos.length; i += 10) {
       const part = nos.slice(i, i + 10);
       if (onStep) onStep(step, step + Math.ceil((nos.length - i) / 10));
-      const recs = await fr24Summary(token, part, Math.min(...wanted.filter((x) => part.includes(x.no)).map(since)), now);
+      const recs = await fr24Summary(part, Math.min(...wanted.filter((x) => part.includes(x.no)).map(since)));
       for (const no of part) fr24Cache.set(no, { records: recs.filter((r) => r.flight === no).map(slim), at: now });
       saveFr24Cache();
       applyFr24(wanted);
@@ -740,35 +717,32 @@ function render() {
 // ---------- Acciones ----------
 
 async function load() {
-  const key = localStorage.getItem(KEY_STORE);
-  if (!key) { showSetup(true); return; }
   if (!/^[A-Z]{3}$/.test(state.airport)) { render(); return; }
   state.loading = true; state.error = ""; render();
   const code = state.airport;
   try {
-    const raw = await fetchFlights(code, key);
+    const raw = await fetchFlights(code);
     if (code !== state.airport) return; // se cambió de aeropuerto mientras cargaba
     const flights = normalizeAll(raw);
     state.frNote = "";
     state.data = buildTurns(flights);
     state.loadedAt = Date.now();
     state.scrollToNow = true;
-    const frToken = localStorage.getItem(FR_STORE);
-    if (frToken) enrichFromFR24(code, flights, frToken); // por detrás: la lista ya se ve
+    enrichFromFR24(code, flights); // por detrás: la lista ya se ve
   } catch (e) {
     if (code !== state.airport) return;
-    state.error = e instanceof TypeError ? "No se ha podido conectar con AeroDataBox. Comprueba la conexión." : e.message;
+    state.error = e instanceof TypeError ? "No se ha podido conectar con el servidor de vuelos. Comprueba la conexión." : e.message;
   } finally {
     if (code === state.airport) { state.loading = false; render(); }
   }
 }
 
 // Busca en Flightradar24 las matrículas que faltan y rehace las escalas tras cada tanda.
-async function enrichFromFR24(code, flights, token) {
+async function enrichFromFR24(code, flights) {
   const loadedAt = state.loadedAt;
   const current = () => code === state.airport && loadedAt === state.loadedAt; // nadie ha recargado mientras tanto
   try {
-    const n = await addRegsFromFR24(flights, token, (done, total) => {
+    const n = await addRegsFromFR24(flights, (done, total) => {
       if (!current()) return;
       state.data = buildTurns(flights);
       state.frNote = done < total ? `Buscando matrículas… ${done}/${total}` : "";
@@ -784,16 +758,6 @@ async function enrichFromFR24(code, flights, token) {
   render();
 }
 
-function showSetup(on) {
-  $("setup").classList.toggle("hidden", !on);
-  if (on) {
-    $("keyInput").value = localStorage.getItem(KEY_STORE) || "";
-    $("frInput").value = localStorage.getItem(FR_STORE) || "";
-    $("keyInput").focus();
-  }
-  render();
-}
-
 function init() {
   const search = $("search"), clear = $("searchClear");
   const setQ = (v) => { state.q = v; clear.classList.toggle("hidden", !v); render(); };
@@ -806,21 +770,11 @@ function init() {
     if (!el.matches || !el.matches("details.card")) return;
     if (el.open) state.open.add(el.dataset.key); else state.open.delete(el.dataset.key);
   }, true);
-  $("keyChange").addEventListener("click", () => showSetup($("setup").classList.contains("hidden")));
-  $("keySave").addEventListener("click", () => {
-    const k = $("keyInput").value.trim();
-    if (!k) return;
-    localStorage.setItem(KEY_STORE, k);
-    const fr = $("frInput").value.trim();
-    if (fr) localStorage.setItem(FR_STORE, fr); else localStorage.removeItem(FR_STORE);
-    showSetup(false);
-    load();
-  });
-  $("keyInput").addEventListener("keydown", (e) => { if (e.key === "Enter") $("keySave").click(); });
   setInterval(render, 30000); // el reloj y los estados avanzan sin volver a pedir datos
 
-  // La app es solo para Sevilla.
-  if (!localStorage.getItem(KEY_STORE)) showSetup(true); else load();
+  // Las claves ya no se guardan en el dispositivo (las tiene el Worker): se borran las de versiones anteriores.
+  for (const k of OLD_STORES) localStorage.removeItem(k);
+  load(); // la app es solo para Sevilla
   render();
 }
 
