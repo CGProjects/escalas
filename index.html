@@ -27,6 +27,34 @@
   button { cursor: pointer; }
   .wrap { width: 100%; max-width: 980px; margin: 0 auto; padding: 0 16px; }
   .hidden { display: none !important; }
+  /* Pestañas y Modo parrilla (v1.41) */
+  .tabs { display: flex; gap: 6px; margin-top: 14px; }
+  .tabs button { flex: 1; height: 42px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--muted); font-weight: 600; font-size: 15px; }
+  .tabs button[aria-selected="true"] { background: var(--sky); border-color: var(--sky); color: var(--sky-ink); }
+  .gridbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 4px 0 14px; padding: 12px 14px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; font-size: 14px; color: var(--soft); line-height: 1.4; }
+  .gridbar .grow { flex: 1 1 220px; }
+  .gridbar .btn { height: 40px; font-size: 14px; }
+  .pg { font-size: 13px; color: var(--soft); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+  .pg b { color: var(--text); }
+  .pg-tag { font-size: 11px; font-weight: 700; color: var(--sky-ink); background: var(--sky); border-radius: 5px; padding: 1px 6px; }
+  .modal { position: fixed; inset: 0; z-index: 50; background: rgba(3, 7, 15, .72); overflow: auto; padding: 16px 10px; }
+  .sheet { max-width: 820px; margin: 0 auto; background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px; }
+  .sheet h2 { margin: 0 0 6px; font-size: 20px; }
+  .sheet .msg { padding: 16px 0; }
+  .sheet .scroll { overflow-x: auto; margin: 10px 0; }
+  .gt { border-collapse: collapse; width: 100%; }
+  .gt th { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; text-align: left; padding: 0 4px 6px; white-space: nowrap; }
+  .gt td { padding: 3px 4px; vertical-align: top; }
+  .gt input { width: 100%; min-width: 78px; height: 38px; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 0 8px; font-size: 16px; text-transform: uppercase; }
+  .gt input.warn { border-color: var(--amber); }
+  .gt input.warn::placeholder { color: var(--amber); }
+  .gt input.bad { border-color: var(--red); background: #2a1416; }
+  .gt small { display: block; font-size: 11px; color: var(--muted); padding: 2px 2px 0; white-space: nowrap; }
+  .gt .x { width: 38px; height: 38px; border: 0; background: none; color: var(--muted); font-size: 16px; }
+  .sheet .save { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+  .sheet .save label { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--soft); }
+  .sheet .save input { width: 120px; height: 40px; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 0 8px; font-size: 16px; }
+  .sheet .grow { flex: 1; font-size: 14px; color: var(--soft); }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
   header { padding: 18px 0 10px; }
@@ -199,6 +227,10 @@
       </div>
       <div id="clock">--:--</div>
     </div>
+    <div class="tabs" role="tablist" aria-label="Modo">
+      <button type="button" role="tab" data-mode="escalas" aria-selected="true">Escalas</button>
+      <button type="button" role="tab" data-mode="parrilla" aria-selected="false">Modo parrilla</button>
+    </div>
     <p id="summary" class="summary"></p>
     <p class="hint">Aeropuerto de Sevilla. Solo vuelos de Ryanair, por hora programada de salida. Cada una une una llegada con la siguiente salida del mismo avión (por matrícula o, si falta, por número de vuelo). Los vuelos sin pareja salen solos.</p>
     <div class="search">
@@ -211,6 +243,7 @@
 
 <main>
   <div class="wrap">
+    <div id="gridBar" class="hidden"></div>
     <div id="status" class="msg hidden" role="status"></div>
     <div class="layout">
       <div id="list"></div>
@@ -223,9 +256,10 @@
   <div class="wrap">
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
-    <span id="appVersion">v1.40 &middot; 14/12/2026 19:11</span>
+    <span id="appVersion">v1.41 &middot; 14/12/2026 19:30</span>
   </div>
 </footer>
+<div id="gridModal" class="modal hidden"></div>
 <script>
 "use strict";
 // Escalas de hoy: pide a AeroDataBox (RapidAPI) las llegadas y salidas de un aeropuerto
@@ -285,7 +319,7 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const pad = (n) => String(n).padStart(2, "0");
 
-let state = { forecast: {}, airport: "SVQ", q: "", scrollToNow: false, open: new Set(), data: null, loadedAt: null, offsetMin: null, loading: false, error: "" };
+let state = { mode: "escalas", grid: null, review: null, forecast: {}, airport: "SVQ", q: "", scrollToNow: false, open: new Set(), data: null, loadedAt: null, offsetMin: null, loading: false, error: "" };
 
 // ---------- Datos de la API ----------
 
@@ -582,14 +616,19 @@ async function addRegsFromFR24(flights, onStep) {
 // Une cada llegada con la primera salida posterior de la misma matrícula.
 function buildTurns(flights) {
   const { arr, dep } = flights;
+  // Matrículas de la parrilla: se quitan siempre y se vuelven a poner solo en «Modo parrilla» (v1.41).
+  for (const x of arr.concat(dep)) if (x.regFrom === "parrilla") { x.reg = ""; x.regFrom = ""; }
+  const gridTurns = state.mode === "parrilla" ? applyGrid(arr, dep) : [];
+  const inGrid = new Set(gridTurns.flatMap((t) => [t.a, t.d]).filter(Boolean));
   inferRegs(arr, dep);
 
   // Los cancelados y los que no tienen matrícula no se pueden unir: salen solos, en su propia tarjeta.
-  const pairable = (x) => x.reg && !CANCELLED.includes(x.status);
+  // Los de la parrilla ya tienen su tarjeta.
+  const pairable = (x) => x.reg && !CANCELLED.includes(x.status) && !inGrid.has(x);
   const now = Date.now();
-  const turns = [];
-  for (const x of arr) if (!pairable(x)) turns.push({ a: x, d: null });
-  for (const x of dep) if (!pairable(x)) turns.push({ a: null, d: x });
+  const turns = gridTurns.slice();
+  for (const x of arr) if (!inGrid.has(x) && !pairable(x)) turns.push({ a: x, d: null });
+  for (const x of dep) if (!inGrid.has(x) && !pairable(x)) turns.push({ a: null, d: x });
   const A = arr.filter(pairable).sort((p, q) => p.t - q.t);
   const D = dep.filter(pairable).sort((p, q) => p.t - q.t);
   const used = new Set();
@@ -681,10 +720,10 @@ function pairByForecast(turns, now) {
   const taken = new Set();
   for (const td of turns) {
     const d = td.d;
-    if (td.a || !d || CANCELLED.includes(d.status)) continue;
+    if (td.grid || td.a || !d || CANCELLED.includes(d.status)) continue;
     const f = state.forecast[d.no];
     if (!f || !f.arrNo) continue;
-    const ta = turns.find((t) => t.a && !t.d && !t.left && !taken.has(t) && t.a.no === f.arrNo && !CANCELLED.includes(t.a.status) &&
+    const ta = turns.find((t) => t.a && !t.d && !t.left && !t.grid && !taken.has(t) && t.a.no === f.arrNo && !CANCELLED.includes(t.a.status) &&
       canFly(t.a, d, now) && d.t - t.a.t >= MIN_TURN && !(t.a.reg && d.reg && t.a.reg !== d.reg));
     if (ta) { taken.add(td); ta.d = d; ta.forecast = f; }
   }
@@ -694,8 +733,8 @@ function pairByForecast(turns, now) {
 // Desde la v1.26: con horario programado y solo si el avión puede hacer la salida (canFly).
 function pairByNumber(turns, now) {
   const open = (x) => x && !CANCELLED.includes(x.status) && flightNum(x.no);
-  const arrOnly = turns.filter((t) => !t.d && !t.left && open(t.a)).sort((p, q) => p.a.t - q.a.t);
-  const depOnly = turns.filter((t) => !t.a && open(t.d));
+  const arrOnly = turns.filter((t) => !t.d && !t.left && !t.grid && open(t.a)).sort((p, q) => p.a.t - q.a.t);
+  const depOnly = turns.filter((t) => !t.a && !t.grid && open(t.d));
   const taken = new Set();
   for (const ta of arrOnly) {
     const a = ta.a;
@@ -828,7 +867,8 @@ function cardHtml(turn, c, now) {
   const body = `
       <div class="airline">${airlineHtml}</div>
       <div class="head"><h3 class="route">${esc(route)}</h3><span class="chip ${c.chip}">${esc(c.label)}</span></div>
-      <div class="reg">${PLANE}<span>${reg ? `Matrícula <strong>${esc(reg)}</strong>${((a && a.reg) ? a : d).regFrom === "deducida" ? ` <span class="ded">(deducida)</span>` : ""}` : "Matrícula sin asignar"}${model ? " · " + esc(model) : ""}</span></div>
+      <div class="reg">${PLANE}<span>${reg ? `Matrícula <strong>${esc(reg)}</strong>${((a && a.reg) ? a : d).regFrom === "deducida" ? ` <span class="ded">(deducida)</span>` : ((a && a.reg) ? a : d).regFrom === "parrilla" ? ` <span class="ded">(parrilla)</span>` : ""}` : "Matrícula sin asignar"}${model ? " · " + esc(model) : ""}</span></div>
+      ${turn.grid ? gridHtml(turn) : ""}
       ${turn.byNumber ? `<div class="guess">Unida por nº de vuelo</div>` : ""}
       ${turn.forecast ? `<div class="guess">Previsión · el ${esc(dayLabel(turn.forecast.date))} el avión del ${esc(turn.forecast.arrNo)} hizo esta salida</div>` : ""}
       ${turn.swap ? `<div class="guess swap">Cambio de avión · estaba previsto ${esc(turn.swap.no)} a ${esc(turn.swap.other)}</div>` : ""}
@@ -897,7 +937,7 @@ function detailsHtml(turn) {
     const short = late && d.t - a.t < 30 * 60e3;
     const embarque = short ? `${clockText(d.t - 10 * 60e3)} <em>estimado</em>` : clockText(dSched - 15 * 60e3);
     items.push(["Cierre muelle", clockText(dSched - 60 * 60e3)], ["Cierre embarque", embarque, true],
-      ["Previsión stand", turn.stand], ["Puerta", d.gate]);
+      ["Previsión stand", turn.grid && turn.grid.stand ? "" : turn.stand], ["Puerta", d.gate]);
   }
   const shown = items.filter(([, v]) => v);
   if (!shown.length) return "";
@@ -906,13 +946,17 @@ function detailsHtml(turn) {
 
 // Buscador: sin tildes, mayúsculas, espacios ni guiones («eiift» encuentra EI-IFT, «colonia» encuentra CGN).
 const searchKey = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[\s-]+/g, "");
-function turnText({ a, d }) {
-  return [a, d].filter(Boolean).map((x) => [x.no, x.reg, x.other, x.otherCity].map(searchKey).join("|")).join("|");
+function turnText({ a, d, grid }) {
+  return (grid ? searchKey(`${grid.stand} ${grid.group}`) + "|" : "") + [a, d].filter(Boolean).map((x) => [x.no, x.reg, x.other, x.otherCity].map(searchKey).join("|")).join("|");
 }
 
 function render() {
   const now = Date.now();
   $("clock").textContent = clockText(now);
+  for (const b of document.querySelectorAll("[data-mode]")) b.setAttribute("aria-selected", String(b.dataset.mode === state.mode));
+  const bar = $("gridBar");
+  if (state.mode === "parrilla") { if (!bar.querySelector("#gridFile") || bar.dataset.v !== gridBarKey()) { bar.innerHTML = gridBarHtml(); bar.dataset.v = gridBarKey(); } bar.classList.remove("hidden"); }
+  else bar.classList.add("hidden");
   const status = $("status"), list = $("list");
 
   if (state.loading && !state.data) { status.className = "msg"; status.textContent = "Cargando vuelos…"; list.innerHTML = ""; }
@@ -1015,8 +1059,9 @@ async function load() {
   const today = new Date().toDateString();
   if (state.forecastDay !== today) { state.forecast = {}; state.forecastDay = today; } // la previsión es de cada día
   try {
-    const raw = await fetchFlights(code);
-    if (code !== state.airport) return; // se cambió de aeropuerto mientras cargaba
+    const [raw, grid] = await Promise.all([fetchFlights(code), fetchGrid(code).catch(() => state.grid)]);
+    if (code !== state.airport) return;
+    state.grid = grid; // se cambió de aeropuerto mientras cargaba
     const flights = normalizeAll(raw);
     state.frNote = "";
     state.data = buildTurns(flights);
@@ -1053,12 +1098,341 @@ async function enrichFromFR24(code, flights) {
   render();
 }
 
+// ---------- Modo parrilla (v1.41) ----------
+// Pestaña «Modo parrilla»: las escalas se arman con la parrilla del día (foto del planning en papel), y las
+// APIs siguen poniendo horas y estados. Quien tenga el código sube la foto; el OCR (Tesseract, gratis, en el
+// propio móvil) la lee, se revisa la tabla y se guarda en el Worker para todos. No se guarda la foto: solo
+// matrícula, vuelo de llegada, vuelo de salida, stand de salida y grupo (los nombres del papel no se leen).
+// - Fila con llegada y salida: una escala, aunque los números no sean seguidos.
+// - Fila solo con llegada: el avión se queda (no se une por número con ninguna salida).
+// - Fila solo con salida: la hace un avión que ya está en tierra.
+// - Matrícula: la de FR24 manda; si no coincide con la parrilla, la tarjeta lo avisa.
+const TESS_URL = "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";
+const GRID_CODE_STORE = "escalas.gridCode";
+const MODE_STORE = "escalas.mode";
+
+async function fetchGrid(code) {
+  const res = await fetch(`${WORKER}/parrilla?ap=${code}`);
+  if (!res.ok) throw new Error(`Parrilla: error ${res.status}`);
+  return res.json();
+}
+
+// Escalas de la parrilla. Devuelve las tarjetas que salen de ella; el resto de vuelos sigue como siempre.
+function applyGrid(arr, dep) {
+  const rows = (state.grid && state.grid.rows) || [];
+  const used = new Set();
+  const find = (list, no) => (no ? list.find((x) => x.no === no && !used.has(x) && !CANCELLED.includes(x.status)) : null) || null;
+  const turns = [];
+  for (const row of rows) {
+    const a = find(arr, row.in), d = find(dep, row.out);
+    if (!a && !d) continue;
+    for (const x of [a, d]) if (x) { used.add(x); if (row.reg && x.regFrom !== "FR24") { x.reg = row.reg; x.regFrom = "parrilla"; } }
+    const diff = [a, d].filter((x) => x && x.regFrom === "FR24" && row.reg && x.reg !== row.reg).map((x) => ({ no: x.no, reg: x.reg }));
+    const extra = diff.length ? { gridDiff: diff } : {};
+    // FR24 ve aviones distintos en la llegada y en la salida: esa pareja de la parrilla no vale, van por separado.
+    if (a && d && a.regFrom === "FR24" && d.regFrom === "FR24" && a.reg !== d.reg) {
+      turns.push({ a, d: null, grid: row, ...extra }, { a: null, d, grid: row, ...extra });
+    } else turns.push({ a, d, grid: row, ...extra });
+  }
+  return turns;
+}
+
+function gridHtml(turn) {
+  const g = turn.grid;
+  const bits = [g.stand ? `Stand <b>${esc(g.stand)}</b>` : "", g.group ? `Grupo <b>${esc(g.group)}</b>` : ""].filter(Boolean);
+  const diff = (turn.gridDiff || []).map((x) =>
+    `<div class="guess swap">FR24 ve ${esc(x.reg)} en el ${esc(x.no)} · la parrilla dice ${esc(g.reg)}</div>`).join("");
+  const stays = turn.a && !turn.d && !g.out ? " · el avión se queda" : !turn.a && turn.d && !g.in ? " · avión ya en tierra" : "";
+  return `<div class="pg"><span class="pg-tag">Parrilla</span>${bits.join(" · ")}${esc(stays)}</div>${diff}`;
+}
+
+// Barra de la pestaña: estado de la parrilla de hoy y botones para subirla o editarla.
+function gridBarHtml() {
+  const g = state.grid, n = g && g.rows ? g.rows.length : 0;
+  const when = g && g.savedAt ? clockText(Date.parse(g.savedAt)) : "";
+  return `<div class="gridbar">
+    <span class="grow">${n ? `Parrilla de hoy: <b>${n}</b> filas · última subida a las ${esc(when)}` : "Aún no hay parrilla de hoy. Sin ella, las escalas se unen como en la otra pestaña."}</span>
+    <button type="button" class="btn primary" data-grid="photo">Subir foto</button>
+    ${n ? `<button type="button" class="btn" data-grid="edit">Editar</button>` : ""}
+    <input type="file" id="gridFile" accept="image/*" class="hidden">
+  </div>`;
+}
+
+// --- Lectura de la foto (OCR) ---
+let tessP = null;
+function loadTesseract() {
+  if (window.Tesseract) return Promise.resolve(window.Tesseract);
+  return tessP || (tessP = new Promise((ok, ko) => {
+    const s = document.createElement("script");
+    s.src = TESS_URL; s.async = true;
+    s.onload = () => ok(window.Tesseract);
+    s.onerror = () => { tessP = null; ko(new Error("No se ha podido cargar el lector de texto. Comprueba la conexión.")); };
+    document.head.appendChild(s);
+  }));
+}
+
+function loadImage(file) {
+  return new Promise((ok, ko) => {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => { URL.revokeObjectURL(url); ok(img); };
+    img.onerror = () => { URL.revokeObjectURL(url); ko(new Error("No se ha podido abrir la foto.")); };
+    img.src = url;
+  });
+}
+
+// Foto en gris (el OCR lee mejor), como mucho 2600 px de lado.
+function grayCanvas(img) {
+  const k = Math.min(1, 2600 / Math.max(img.naturalWidth, img.naturalHeight));
+  const c = document.createElement("canvas");
+  c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+  const g = c.getContext("2d");
+  g.drawImage(img, 0, 0, c.width, c.height);
+  const im = g.getImageData(0, 0, c.width, c.height), p = im.data;
+  for (let i = 0; i < p.length; i += 4) { const v = (p[i] * 299 + p[i + 1] * 587 + p[i + 2] * 114) / 1000; p[i] = p[i + 1] = p[i + 2] = v; }
+  g.putImageData(im, 0, 0);
+  return c;
+}
+
+function ocrWords(data) {
+  const out = [];
+  for (const b of data.blocks || []) for (const p of b.paragraphs) for (const l of p.lines) for (const w of l.words)
+    out.push({ t: w.text, x: w.bbox.x0, y: (w.bbox.y0 + w.bbox.y1) / 2, h: w.bbox.y1 - w.bbox.y0 });
+  return out;
+}
+
+// Dos pasadas: la foto entera para localizar la tabla (palabras FRnnnn y matrículas) y luego solo la tabla.
+async function readGridPhoto(file, onStep) {
+  onStep("Cargando el lector de texto…");
+  const T = await loadTesseract();
+  const img = await loadImage(file);
+  const c = grayCanvas(img);
+  let pass = 1;
+  const worker = await T.createWorker("eng", 1, {
+    logger: (m) => { if (m.status === "recognizing text") onStep(`Leyendo la parrilla (${pass}/2)… ${Math.round(m.progress * 100)} %`); }
+  });
+  try {
+    await worker.setParameters({ tessedit_pageseg_mode: "11" });
+    onStep("Leyendo la parrilla (1/2)…");
+    const full = ocrWords((await worker.recognize(c, {}, { blocks: true })).data);
+    const marks = full.filter((w) => /^[[|(]*[FEP]R[0-9SOI]{2,4}/i.test(w.t) || /^(EI|9H|SP)-/i.test(w.t));
+    if (marks.length < 3) return full;
+    const ys = marks.map((w) => w.y);
+    const top = Math.max(0, Math.round(Math.min(...ys) - 60)), bottom = Math.min(c.height, Math.round(Math.max(...ys) + 40));
+    const crop = document.createElement("canvas");
+    crop.width = c.width; crop.height = bottom - top;
+    crop.getContext("2d").drawImage(c, 0, top, c.width, crop.height, 0, 0, c.width, crop.height);
+    pass = 2; onStep("Leyendo la parrilla (2/2)…");
+    return ocrWords((await worker.recognize(crop, {}, { blocks: true })).data);
+  } finally {
+    worker.terminate();
+  }
+}
+
+// Convierte las palabras del OCR (texto + posición) en filas: matrícula, llegada, salida, stand y grupo.
+// known = { arr: [...], dep: [...] }: los vuelos del día según las APIs, para corregir lo mal leído.
+function parseGrid(words, known) {
+  const clean = (t) => t.toUpperCase().replace(/[[\]|{}()_'"“”‘’.,;~—=]/g, "").trim();
+  const digits = (s) => s.replace(/[SZ]/g, (c) => ({ S: "5", Z: "2" })[c]).replace(/[OQD]/g, "0").replace(/[IL!]/g, "1").replace(/B/g, "8").replace(/G/g, "6");
+  const median = (a) => { const s = a.slice().sort((p, q) => p - q); return s[Math.floor(s.length / 2)]; };
+  const H = median(words.map((w) => w.h)) || 20;
+  // 1. Líneas: palabras a la misma altura (con margen por si la foto está algo torcida).
+  const lines = [];
+  for (const w of words.map((w) => ({ ...w, u: clean(w.t) })).filter((w) => w.u).sort((a, b) => a.y - b.y)) {
+    const l = lines.find((l) => Math.abs(l.y - w.y) < H * 0.6);
+    if (l) { l.w.push(w); l.y = (l.y * (l.w.length - 1) + w.y) / l.w.length; } else lines.push({ y: w.y, w: [w] });
+  }
+  // 2. Qué es cada palabra.
+  const asFlight = (u) => { // siempre con «FR» delante (el OCR a veces lee ER, PR, FP…)
+    const m = /^(?:FR|ER|PR|FP|FA)([0-9SOILZBGQD]{2,4})$/.exec(u);
+    const n = m ? digits(m[1]).replace(/^0+/, "") : "";
+    return /^\d+$/.test(n) ? "FR" + n : null;
+  };
+  const asReg = (u) => {
+    const s = u.replace(/^(EI|E1|EL|E)-?(?=[A-Z]{3}$)/, "EI-").replace(/^(9H|SH|BH|OH)-?(?=[A-Z]{3}$)/, "9H-").replace(/^SP-?(?=[A-Z]{3}$)/, "SP-");
+    return /^(EI|9H|SP|G|OE|LZ|HA)-[A-Z]{3,4}$/.test(s) ? s : null;
+  };
+  const asStand = (u) => (/^\d{1,2}\/[A-Z]\d{1,2}$/.test(u) || /^R\d{1,2}$/.test(u) ? u : null);
+  const asGroup = (u) => { const m = /^([TM])([0-9S]?)$/.exec(u); return m ? m[1] + (digits(m[2]) || "1") : null; };
+  const rows = [];
+  for (const l of lines) {
+    const r = { reg: "", fl: [], stand: "", group: "" };
+    for (const w of l.w.sort((a, b) => a.x - b.x)) {
+      let v;
+      if (!r.reg && (v = asReg(w.u))) r.reg = v;
+      else if ((v = asFlight(w.u))) r.fl.push({ no: v, x: w.x });
+      else if (!r.stand && (v = asStand(w.u))) r.stand = v;
+      else if (!r.group && (v = asGroup(w.u))) r.group = v;
+    }
+    if (r.fl.length) rows.push(r);
+  }
+  // 3. ¿Llegada o salida? La columna (las dos columnas de vuelos se separan por el mayor hueco) y la lista del día.
+  const xs = rows.flatMap((r) => r.fl.map((f) => f.x)).sort((a, b) => a - b);
+  let gap = 0, split = xs.length ? (xs[0] + xs[xs.length - 1]) / 2 : 0;
+  for (let i = 1; i < xs.length; i++) if (xs[i] - xs[i - 1] > gap) { gap = xs[i] - xs[i - 1]; split = (xs[i] + xs[i - 1]) / 2; }
+  const arrSet = new Set(known.arr), depSet = new Set(known.dep);
+  const fix = (no, set) => { // exacto o, si no, el único vuelo del día a un carácter de distancia
+    if (set.has(no)) return no;
+    const near = [...set].filter((k) => editDist(k, no) === 1);
+    return near.length === 1 ? near[0] : null;
+  };
+  return rows.map((r) => {
+    const o = { reg: r.reg, in: "", out: "", stand: r.stand, group: r.group };
+    for (const f of r.fl) {
+      const side = f.x < split ? "in" : "out", a = fix(f.no, arrSet), d = fix(f.no, depSet);
+      if (side === "in" && a && !o.in) o.in = a;
+      else if (side === "out" && d && !o.out) o.out = d;
+      else if (arrSet.has(f.no) && !o.in) o.in = f.no;
+      else if (depSet.has(f.no) && !o.out) o.out = f.no;
+      else if (!o[side]) o[side] = f.no; // no está en la lista del día: se deja para revisarlo
+    }
+    return o;
+  });
+}
+
+function editDist(a, b) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++)
+    d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[a.length][b.length];
+}
+
+// --- Revisión antes de guardar ---
+// Tabla editable con lo leído. En rojo lo que no cuadra (vuelo que no existe hoy, matrícula rara). Las horas
+// son las de la API, para comparar con el papel. Guardar: la foto se SUMA a lo que hubiera (filas nuevas
+// sustituyen a las del mismo vuelo); «Editar» sustituye toda la parrilla guardada.
+function openGridReview(rows, replace, note) {
+  const f = state.flights || { arr: [], dep: [] };
+  const byNo = (list, no) => list.find((x) => x.no === no);
+  state.review = { rows: rows.map((r) => ({ ...r })), replace };
+  const m = $("gridModal");
+  const draw = () => {
+    const rs = state.review.rows;
+    const cell = (i, k, ph, bad) => `<input data-i="${i}" data-k="${k}" value="${esc(rs[i][k] || "")}" placeholder="${esc(ph)}" class="${bad || ""}" autocapitalize="characters" spellcheck="false">`;
+    // Casilla vacía cuya pareja por nº de vuelo existe hoy y no está en ninguna fila: quizá el OCR no la leyó
+    // (en ámbar, con el vuelo propuesto). En el papel puede estar vacía de verdad (cambio de avión, se queda).
+    const listed = new Set(rs.flatMap((r) => [r.in, r.out]).filter(Boolean));
+    const partner = (r) => {
+      const a = r.in && byNo(f.arr, r.in), d = r.out && byNo(f.dep, r.out);
+      if (a && !r.out) { const x = f.dep.find((x) => !listed.has(x.no) && isReturnOf(a, x)); return x ? { k: "out", no: x.no } : null; }
+      if (d && !r.in) { const x = f.arr.find((x) => !listed.has(x.no) && isReturnOf(x, d)); return x ? { k: "in", no: x.no } : null; }
+      return null;
+    };
+    const body = rs.map((r, i) => {
+      const a = r.in && byNo(f.arr, r.in), d = r.out && byNo(f.dep, r.out), p = partner(r);
+      const ph = (k, def) => (p && p.k === k ? `¿${p.no}?` : def), warn = (k) => (p && p.k === k ? "warn" : "");
+      const regBad = r.reg && !/^[A-Z0-9]{1,2}-[A-Z0-9]{3,5}$/.test(r.reg);
+      return `<tr>
+        <td>${cell(i, "reg", "Matrícula", (regBad || !r.reg) && "bad")}</td>
+        <td>${cell(i, "in", ph("in", "Llegada"), r.in && !a ? "bad" : warn("in"))}<small>${a ? esc(`${a.other} ${a.sched ? clockText(a.sched.ms) : a.hm}`) : ""}</small></td>
+        <td>${cell(i, "out", ph("out", "Salida"), r.out && !d ? "bad" : warn("out"))}<small>${d ? esc(`${d.other} ${d.sched ? clockText(d.sched.ms) : d.hm}`) : ""}</small></td>
+        <td>${cell(i, "stand", "Stand")}</td>
+        <td>${cell(i, "group", "Grupo")}</td>
+        <td><button type="button" class="x" data-del="${i}" aria-label="Quitar fila">✕</button></td></tr>`;
+    }).join("");
+    let code = "";
+    try { code = localStorage.getItem(GRID_CODE_STORE) || ""; } catch (e) { /* sin almacenamiento */ }
+    m.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="gridTitle">
+      <h2 id="gridTitle">${replace ? "Editar la parrilla de hoy" : "Revisa la parrilla leída"}</h2>
+      <p class="hint">${esc(note || "")} Compara con el papel y corrige lo que haga falta. En rojo, lo que no cuadra con los vuelos de hoy; en ámbar, una casilla vacía que quizá no se ha leído (si en el papel está vacía, déjala así).</p>
+      <div class="scroll"><table class="gt"><thead><tr><th>Matrícula</th><th>Llegada</th><th>Salida</th><th>Stand salida</th><th>Grupo</th><th></th></tr></thead><tbody>${body}</tbody></table></div>
+      <button type="button" class="btn" data-add>Añadir fila</button>
+      <div class="save">
+        <label>Código <input id="gridCode" type="password" autocomplete="off" value="${esc(code)}"></label>
+        <span id="gridMsg" class="grow" role="status"></span>
+        <button type="button" class="btn" data-close>Cancelar</button>
+        <button type="button" class="btn primary" data-save>Guardar para todos</button>
+      </div></div>`;
+  };
+  draw();
+  m.classList.remove("hidden");
+  m.oninput = (e) => {
+    const t = e.target;
+    if (t.dataset && t.dataset.k) state.review.rows[+t.dataset.i][t.dataset.k] = t.value.toUpperCase().replace(/\s+/g, "");
+  };
+  m.onchange = (e) => { if (e.target.dataset && e.target.dataset.k) draw(); }; // al salir de la casilla, se revisa en rojo
+  m.onclick = async (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    if (b.dataset.del !== undefined) { state.review.rows.splice(+b.dataset.del, 1); draw(); }
+    else if (b.hasAttribute("data-add")) { state.review.rows.push({ reg: "", in: "", out: "", stand: "", group: "" }); draw(); }
+    else if (b.hasAttribute("data-close")) closeGridReview();
+    else if (b.hasAttribute("data-save")) await saveGrid(b);
+  };
+}
+
+function closeGridReview() { const m = $("gridModal"); m.classList.add("hidden"); m.innerHTML = ""; state.review = null; }
+
+async function saveGrid(btn) {
+  const msg = $("gridMsg"), code = $("gridCode").value.trim();
+  if (!code) { msg.textContent = "Escribe el código."; return; }
+  btn.disabled = true; msg.textContent = "Guardando…";
+  try {
+    const rows = state.review.rows.filter((r) => r.in || r.out);
+    const res = await fetch(`${WORKER}/parrilla?ap=${state.airport}`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code, rows, replace: state.review.replace })
+    });
+    if (!res.ok) throw new Error((await res.text()) || `Error ${res.status}`);
+    try { localStorage.setItem(GRID_CODE_STORE, code); } catch (e) { /* sin almacenamiento */ }
+    state.grid = await res.json();
+    closeGridReview();
+    if (state.flights) state.data = buildTurns(state.flights);
+    render();
+  } catch (e) {
+    msg.textContent = e instanceof TypeError ? "Sin conexión." : e.message;
+    btn.disabled = false;
+  }
+}
+
+async function onGridPhoto(file) {
+  const m = $("gridModal");
+  m.innerHTML = `<div class="sheet"><h2>Parrilla</h2><p id="gridStep" class="hint">Preparando…</p></div>`;
+  m.classList.remove("hidden");
+  try {
+    const words = await readGridPhoto(file, (s) => { const el = $("gridStep"); if (el) el.textContent = s; });
+    const f = state.flights || { arr: [], dep: [] };
+    const rows = parseGrid(words, { arr: f.arr.map((x) => x.no), dep: f.dep.map((x) => x.no) });
+    if (!rows.length) throw new Error("No se ha encontrado ninguna fila de la parrilla en la foto. Prueba con otra más recta y con más luz.");
+    openGridReview(rows, false, `Leídas ${rows.length} filas.`);
+  } catch (e) {
+    m.innerHTML = `<div class="sheet"><h2>Parrilla</h2><p class="msg err">${esc(e.message)}</p><button type="button" class="btn primary" data-close>Cerrar</button></div>`;
+    m.onclick = (ev) => { if (ev.target.closest("[data-close]")) closeGridReview(); };
+  }
+}
+
+function setMode(mode) {
+  state.mode = mode;
+  try { localStorage.setItem(MODE_STORE, mode); } catch (e) { /* sin almacenamiento */ }
+  if (state.flights) state.data = buildTurns(state.flights);
+  render();
+  // Al entrar en la pestaña, se mira si alguien ha subido la parrilla mientras tanto.
+  if (mode === "parrilla") fetchGrid(state.airport).then((g) => {
+    state.grid = g;
+    if (state.flights && state.mode === "parrilla") { state.data = buildTurns(state.flights); render(); }
+  }).catch(() => {});
+}
+
+// La barra solo se repinta si cambia la parrilla (así no se pierde la foto elegida mientras se lee).
+function gridBarKey() { const g = state.grid; return g ? `${(g.rows || []).length}|${g.savedAt}` : "-"; }
+
 function init() {
   const search = $("search"), clear = $("searchClear");
   const setQ = (v) => { state.q = v; clear.classList.toggle("hidden", !v); render(); };
   search.addEventListener("input", () => setQ(search.value));
   clear.addEventListener("click", () => { search.value = ""; setQ(""); search.focus(); });
   $("refresh").addEventListener("click", load);
+  try { if (localStorage.getItem(MODE_STORE) === "parrilla") state.mode = "parrilla"; } catch (e) { /* sin almacenamiento */ }
+  for (const b of document.querySelectorAll("[data-mode]")) b.addEventListener("click", () => setMode(b.dataset.mode));
+  $("gridBar").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-grid]");
+    if (!b) return;
+    if (b.dataset.grid === "photo") $("gridFile").click();
+    else if (b.dataset.grid === "edit") openGridReview((state.grid && state.grid.rows) || [], true, "");
+  });
+  $("gridBar").addEventListener("change", (e) => {
+    if (e.target.id === "gridFile" && e.target.files[0]) { const f = e.target.files[0]; e.target.value = ""; onGridPhoto(f); }
+  });
   // Recordar qué tarjetas están desplegadas («toggle» no sube por el árbol: se escucha en captura).
   $("dash").addEventListener("click", (e) => {
     const b = e.target.closest && e.target.closest("[data-go]");
