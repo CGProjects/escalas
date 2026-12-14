@@ -116,6 +116,7 @@
   .setup h2 { margin: 0; font-family: "Barlow Condensed", "Barlow", sans-serif; font-size: 26px; }
   .setup p { margin: 0; color: var(--soft); line-height: 1.5; }
   .setup a { color: var(--sky); }
+  .setup-group { display: flex; flex-direction: column; gap: 12px; }
   .field { display: flex; flex-direction: column; gap: 6px; font-weight: 600; font-size: 14px; }
   .field input { height: 44px; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 0 12px; font-weight: 400; }
   .btn { height: 44px; padding: 0 18px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); font-weight: 600; }
@@ -157,7 +158,7 @@
       <div id="clock">--:--</div>
     </div>
     <p id="summary" class="summary"></p>
-    <p class="hint">Aeropuerto de Sevilla. Solo vuelos de Ryanair, por hora programada de salida. Cada una une una llegada con la siguiente salida del mismo avión (por matrícula o, si falta, por número de vuelo). Los vuelos sin pareja salen solos.</p>
+    <p class="hint">Aeropuerto de Sevilla. Vuelos de hoy del grupo Ryanair según Flightradar24, por hora real de salida. Cada escala une una llegada con la siguiente salida del mismo avión, por matrícula. Las salidas aparecen cuando el avión empieza a rodar: Flightradar24 no tiene salidas futuras, horario programado ni puertas.</p>
     <div class="search">
       <label for="search" class="sr">Buscar</label>
       <input id="search" type="search" autocomplete="off" spellcheck="false" placeholder="Buscar matrícula, vuelo, origen o destino">
@@ -170,13 +171,15 @@
   <div class="wrap">
     <section id="setup" class="setup hidden">
       <h2>Claves de las API</h2>
+      <div id="adbSetup" class="setup-group">
       <p>La app pide los vuelos a AeroDataBox a través de RapidAPI. Escribe tu clave (<em>X-RapidAPI-Key</em>). Se guarda solo en este dispositivo.</p>
       <p>Si no tienes, suscríbete a AeroDataBox en <a href="https://rapidapi.com/aedbx-aedbx/api/aerodatabox" target="_blank" rel="noopener">rapidapi.com</a> y copia la clave.</p>
       <label class="field" for="keyInput">Clave de RapidAPI
         <input id="keyInput" type="password" autocomplete="off" spellcheck="false">
       </label>
-      <p>Opcional: con un token de la API de <strong>Flightradar24</strong> la app busca las matrículas que AeroDataBox no da, en las llegadas que ya han despegado (cada vuelo una sola vez). Gasta créditos de tu plan (unos 1–2 por vuelo).</p>
-      <label class="field" for="frInput">Token de Flightradar24 (opcional)
+      </div>
+      <p>La app pide los vuelos de hoy a la API de <strong>Flightradar24</strong>. Escribe tu token; se guarda solo en este dispositivo. Gasta créditos de tu plan: unos 2 por vuelo, y cada vuelo se paga una sola vez al día.</p>
+      <label class="field" for="frInput">Token de Flightradar24
         <input id="frInput" type="password" autocomplete="off" spellcheck="false">
       </label>
       <div><button id="keySave" class="btn primary" type="button">Guardar y cargar vuelos</button></div>
@@ -191,7 +194,7 @@
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
     <button id="keyChange" class="btn" type="button">Clave API</button>
-    <span id="appVersion">v1.18 &middot; 14/12/2026 03:02</span>
+    <span id="appVersion">v1.19 &middot; 14/12/2026 03:19</span>
   </div>
 </footer>
 <script>
@@ -204,7 +207,9 @@ const KEY_STORE = "escalas.key";
 const FR_STORE = "escalas.fr24";
 // Ventana de consulta (una sola consulta: AeroDataBox admite menos de 12 h): 1 h 55 min antes y 10 h después.
 const BEFORE_MIN = 115, AFTER_MIN = 10 * 60;
-const KEEP_PAST_H = 3; // las escalas terminadas hace más de 3 h no se muestran
+const KEEP_PAST_H = 24; // con Flightradar24 se ve el día completo (con AeroDataBox eran 3 h)
+// De dónde salen los datos: "FR24" (solo Flightradar24, desde la v1.19) o "ADB" (AeroDataBox + Flightradar24).
+const DATA_SOURCE = "FR24";
 
 const AIRPORTS = {
   MAD: "Madrid", BCN: "Barcelona", PMI: "Palma", AGP: "Málaga", ALC: "Alicante", SVQ: "Sevilla", VLC: "Valencia",
@@ -574,7 +579,9 @@ function classify(turn, now) {
   if (CANCELLED.includes(one.status)) return { kind: one.t > now ? "next" : "done", chip: "cancel", label: "Cancelado", sort: one.t > now ? one.t : -one.t };
   if (a && !landed) {
     const m = min(a.t - now);
-    const label = a.status === "Diverted" ? "Desviado" : a.t <= now ? "En vuelo · retrasado" : a.status === "Approaching" ? "Aproximando" : m < 60 ? `Llega en ${m} min` : `Llega ${a.hm}`;
+    const label = a.status === "Diverted" ? "Desviado" : a.t <= now ? (a.approx ? "En vuelo" : "En vuelo · retrasado")
+      : a.status === "Approaching" ? "Aproximando" : a.approx ? (m < 60 ? `Llega en ~${m} min` : `Llega ~${a.hm}`)
+      : m < 60 ? `Llega en ${m} min` : `Llega ${a.hm}`;
     return { kind: "next", chip: "next", label, sort: a.t };
   }
   if (d && gone) return { kind: "done", chip: "done", label: `Salió ${d.hm}`, sort: -d.t };
@@ -591,7 +598,8 @@ function classify(turn, now) {
   // En tierra con salida: amarillo (etiqueta, barra y marco); el texto cambia a «Sale en N min» a 20 min.
   // En tierra sin salida asignada: azul.
   const chip = d ? "board" : "ground"; let label = a ? `En tierra · ${fmtDur(min(now - a.t))}` : "En tierra";
-  if (d && d.t - now <= 20 * 60000) label = `Sale en ${min(d.t - now)} min`;
+  if (d && d.taxi) label = "Rodando";
+  else if (d && d.t - now <= 20 * 60000) label = `Sale en ${min(d.t - now)} min`;
   return { kind: "ground", chip, label, sort: d ? d.t : Infinity };
 }
 
@@ -620,7 +628,7 @@ function cardHtml(turn, c, now) {
     if (!x) return `<span class="h">—</span><span class="n">${isArr ? "sin llegada" : "sin salida"}</span>`;
     const verb = isArr ? (c.kind === "next" ? "llega" : "llegó") : (c.kind === "done" ? "salió" : "sale");
     const late = x.late >= 5 ? ` · <span class="late">+${x.late}</span>` : "";
-    return `<span class="h${x.late >= 5 ? " late" : ""}">${esc(x.hm)}</span><span class="n">${esc(x.no)} ${verb}${late}</span>`;
+    return `<span class="h${x.late >= 5 ? " late" : ""}">${x.approx ? "~" : ""}${esc(x.hm)}</span><span class="n">${esc(x.no)} ${verb}${late}</span>`;
   };
   const airlines = [a, d].filter(Boolean).filter((x, i, arr) => arr.findIndex((y) => y.alCode === x.alCode) === i);
   const airlineHtml = airlines.map((x) =>
@@ -661,7 +669,7 @@ function turnKey({ a, d }) {
 // - Cierre embarque: 15 min antes de la salida programada; si la escala real (llegada estimada o real →
 //   salida estimada) es de menos de 30 min, 10 min antes de la salida estimada, marcado «estimado».
 function detailsHtml({ a, d }) {
-  if (!d) return "";
+  if (!d || !d.sched) return ""; // sin horario programado (Flightradar24) no hay horas de cierre ni puerta
   const dSched = d.sched ? d.sched.ms : d.t;
   const short = a && d.t - a.t < 30 * 60e3;
   const embarque = short ? `${clockText(d.t - 10 * 60e3)} <em>estimado</em>` : clockText(dSched - 15 * 60e3);
@@ -712,9 +720,163 @@ function render() {
   $("updated").textContent = state.loadedAt ? `Actualizado a las ${clockText(state.loadedAt)}${state.frNote ? " · " + state.frNote : ""}` : "";
 }
 
+// ---------- Fuente: solo Flightradar24 (desde la v1.19) ----------
+// Todos los vuelos del grupo Ryanair que pasan por Sevilla en el día (resumen de vuelos «light», filtrado
+// por aeropuerto). Flightradar24 filtra por la hora en que empieza a ver el avión (first_seen), así que:
+// - La primera carga del día pide desde las 20:00 del día anterior (aviones que pasan la noche) hasta ahora.
+// - Al actualizar, solo lo nuevo desde la última consulta (cada vuelo se paga una vez, unos 2 créditos),
+//   y se repasan los vuelos que aún estaban en el aire (como mucho cada 3 min).
+// - El plan devuelve como mucho 20 vuelos por consulta, y se paga cada vuelo devuelto: se pide en tramos de
+//   2 h (en Sevilla, como mucho 12 vuelos en 2 h) para no llegar al tope; si aun así llega a 20, ese tramo se
+//   parte en dos (y esos 20 se pagan dos veces).
+// Lo que Flightradar24 no tiene: salidas futuras, horario programado, puertas ni mostradores.
+
+const FR24_DAY_STORE = "escalas.fr24day";
+const RYANAIR_GROUP = "RYR,MAY,RYS,LDA,RUK"; // Ryanair, Malta Air, Buzz, Lauda, Ryanair UK
+const HOME_ICAO = "LEZL";
+// ICAO → IATA de los aeropuertos habituales (Flightradar24 solo da el código ICAO).
+const ICAO_IATA = {
+  LEZL: "SVQ", LEMD: "MAD", LEBL: "BCN", LEPA: "PMI", LEMG: "AGP", LEAL: "ALC", LEVC: "VLC", LEBB: "BIO", LEIB: "IBZ",
+  LEMH: "MAH", GCXO: "TFN", GCTS: "TFS", GCLP: "LPA", GCRR: "ACE", GCFV: "FUE", GCLA: "SPC", LEST: "SCQ", LEVX: "VGO",
+  LECO: "LCG", LEAS: "OVD", LEXJ: "SDR", LEZG: "ZAZ", LEGR: "GRX", LEJR: "XRY", LEMI: "RMU", LEVD: "VLL", LEGE: "GRO",
+  LERS: "REU", LPPT: "LIS", LPPR: "OPO", LPFR: "FAO", LPMA: "FNC", LPPD: "PDL",
+  EGSS: "STN", EGGW: "LTN", EGKK: "LGW", EGLL: "LHR", EGBB: "BHX", EGCC: "MAN", EGPH: "EDI", EGPF: "GLA", EGGP: "LPL",
+  EGNX: "EMA", EGGD: "BRS", EGAA: "BFS", EGAC: "BHD", EIDW: "DUB", EICK: "ORK", EINN: "SNN", EIKN: "NOC",
+  LFOB: "BVA", LFPO: "ORY", LFPG: "CDG", LFBD: "BOD", LFBO: "TLS", LFML: "MRS", LFMN: "NCE", LFRS: "NTE", LFLL: "LYS",
+  EBCI: "CRL", EBBR: "BRU", EHEH: "EIN", EHAM: "AMS", EDDK: "CGN", EDDL: "DUS", EDFH: "HHN", EDDN: "NUE", EDDB: "BER",
+  EDDM: "MUC", EDDF: "FRA", EDDH: "HAM", EDDS: "STR", EDLW: "DTM", EDLV: "NRN", EDSB: "FKB", LOWW: "VIE",
+  LIRF: "FCO", LIRA: "CIA", LIMC: "MXP", LIME: "BGY", LIPE: "BLQ", LIRN: "NAP", LIPZ: "VCE", LIPH: "TSF", LIRP: "PSA",
+  LIMF: "TRN", LIBD: "BRI", LICC: "CTA", LICJ: "PMO", LIPQ: "TRS", LICA: "SUF", LIEE: "CAG",
+  EPWA: "WAW", EPMO: "WMI", EPKK: "KRK", EPWR: "WRO", EPGD: "GDN", EPPO: "POZ", EPKT: "KTW", LKPR: "PRG", LHBP: "BUD",
+  LROP: "OTP", EKCH: "CPH", ESSA: "ARN", ENGM: "OSL", EFHK: "HEL", LGAV: "ATH", LMML: "MLA", LBSF: "SOF", LDZA: "ZAG",
+  EYVI: "VNO", EVRA: "RIX", EETN: "TLL", LTFJ: "SAW", LCPH: "PFO", LCLK: "LCA",
+  GMMX: "RAK", GMME: "RBA", GMMN: "CMN", GMTT: "TNG", GMFF: "FEZ", GMMW: "NDR", GMAD: "AGA"
+};
+const MODEL_NAME = { B38M: "737 MAX 8", B738: "737-800", B737: "737-700", A320: "A320" };
+
+function fr24Day() {
+  try { return JSON.parse(localStorage.getItem(FR24_DAY_STORE) || "null"); } catch (e) { return null; }
+}
+
+async function fr24Get(token, params) {
+  const url = `https://fr24api.flightradar24.com/api/flight-summary/light?${params}`;
+  for (let attempt = 0; ; attempt++) {
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${token}`, "Accept-Version": "v1", Accept: "application/json" } });
+    if (res.ok) return (await res.json()).data || [];
+    if (res.status === 429 && attempt < 5) { await wait(16000); continue; }
+    const why = res.status === 401 || res.status === 403 ? "token no válido" : res.status === 402 ? "sin créditos"
+      : res.status === 429 ? "demasiadas consultas, prueba en un minuto" : `error ${res.status}`;
+    throw new Error(`Flightradar24: ${why}`);
+  }
+}
+
+// Vuelos que Flightradar24 empezó a ver entre from y to (partiendo el tramo si llega al tope de 20).
+async function fr24Range(token, from, to, acc, onCall) {
+  const base = `airports=both:${state.airport}&operating_as=${RYANAIR_GROUP}&limit=20`;
+  const recs = await fr24Get(token, `flight_datetime_from=${iso(from)}&flight_datetime_to=${iso(to)}&${base}`);
+  if (onCall) onCall();
+  if (recs.length >= 20 && to - from > 2 * 60e3) {
+    const mid = from + Math.floor((to - from) / 2);
+    await fr24Range(token, from, mid, acc, onCall);
+    await fr24Range(token, mid + 1000, to, acc, onCall);
+    return;
+  }
+  acc.push(...recs);
+}
+
+// Trae lo nuevo y repasa lo que estaba en el aire. Devuelve el día guardado.
+async function fr24Refresh(token, onStep) {
+  const now = Date.now();
+  const today = localStamp(new Date(now)).slice(0, 10);
+  let day = fr24Day();
+  if (!day || day.day !== today || day.airport !== state.airport) {
+    const midnight = new Date(now); midnight.setHours(0, 0, 0, 0);
+    day = { day: today, airport: state.airport, to: midnight.getTime() - 4 * 3600e3, liveAt: 0, recs: {} };
+  }
+  let calls = 0;
+  const step = () => { calls++; if (onStep) onStep(calls); };
+  const keep = (r) => {
+    if (!r.flight) return; // sin número de vuelo (traslados): no son escalas
+    day.recs[r.fr24_id] = { fr24_id: r.fr24_id, flight: r.flight, reg: r.reg, type: r.type, orig: r.orig_icao, dest: r.dest_icao,
+      destActual: r.dest_icao_actual, takeoff: r.datetime_takeoff, landed: r.datetime_landed, first: r.first_seen, last: r.last_seen, ended: r.flight_ended };
+  };
+  // 1) Lo nuevo desde la última consulta (2 min de solape por si acaso).
+  const acc = [];
+  for (let from = day.to - 2 * 60e3; from < now; from += 2 * 3600e3) await fr24Range(token, from, Math.min(from + 2 * 3600e3 - 1000, now), acc, step);
+  acc.forEach(keep);
+  // 2) Lo que seguía en el aire o rodando: se vuelve a pedir por número, como mucho cada 3 min.
+  // (Los que acaban de llegar en el paso 1 ya están al día.)
+  const fresh = new Set(acc.map((r) => r.fr24_id));
+  // Solo lo que puede haber cambiado: salidas que aún no han despegado y llegadas a las que les quedan 15 min o
+  // menos (una salida que ya despegó no hace falta seguirla).
+  const all = Object.values(day.recs);
+  const live = all.filter((r) => !r.ended && !fresh.has(r.fr24_id) && now - Date.parse(r.first) < 12 * 3600e3 &&
+    ((r.orig === HOME_ICAO && !r.takeoff) || ((r.dest === HOME_ICAO || r.destActual === HOME_ICAO) && fr24Eta(r, all, now) <= now + 15 * 60e3)));
+  if (live.length && now - day.liveAt > 3 * 60e3) {
+    for (let i = 0; i < live.length; i += 10) {
+      const part = live.slice(i, i + 10);
+      const from = Math.min(...part.map((r) => Date.parse(r.first))) - 60e3;
+      const recs = await fr24Get(token, `flight_datetime_from=${iso(from)}&flight_datetime_to=${iso(now)}&flights=${part.map((r) => r.flight).join(",")}`);
+      step();
+      recs.filter((r) => day.recs[r.fr24_id]).forEach(keep);
+    }
+    day.liveAt = now;
+  }
+  day.to = now;
+  try { localStorage.setItem(FR24_DAY_STORE, JSON.stringify(day)); } catch (e) { /* sin espacio */ }
+  return { day, calls };
+}
+
+// Pasa los vuelos de Flightradar24 al formato de la app (llegadas y salidas de Sevilla).
+function fr24Flights(day, now) {
+  const recs = Object.values(day.recs);
+  const ms = (s) => (s ? Date.parse(s) : NaN);
+  const airport = (icao) => { const iata = ICAO_IATA[icao] || icao || "···"; return { other: iata, otherCity: cityName(ICAO_IATA[icao], icao) }; };
+  const base = (r, otherIcao, dir) => ({
+    dir, no: r.flight, alName: "Ryanair", alCode: "FR", reg: cleanReg(r.reg), model: MODEL_NAME[r.type] || r.type || "",
+    ...airport(otherIcao), gate: "", terminal: "", desk: "", callSign: "", regFrom: "FR24", sched: null, late: 0, off: ""
+  });
+  const arr = [], dep = [];
+  for (const r of recs) {
+    // Salidas: hora real de despegue. Si aún no ha despegado (rodando), se espera en unos minutos.
+    if (r.orig === HOME_ICAO) {
+      const off = ms(r.takeoff);
+      const x = base(r, r.dest, "dep");
+      if (!isNaN(off)) Object.assign(x, { t: off, status: "Departed" });
+      else Object.assign(x, { t: Math.max(now + 5 * 60e3, ms(r.first) + 20 * 60e3), status: "GateClosed", taxi: true });
+      x.hm = clockText(x.t);
+      dep.push(x);
+    }
+    // Llegadas: hora real de aterrizaje; en el aire, una hora aproximada.
+    if (r.dest === HOME_ICAO || r.destActual === HOME_ICAO) {
+      const x = base(r, r.orig, "arr");
+      const landed = ms(r.landed);
+      if (r.destActual && r.destActual !== HOME_ICAO) Object.assign(x, { t: ms(r.last) || now, status: "Diverted" });
+      else if (!isNaN(landed)) Object.assign(x, { t: landed, status: "Arrived" });
+      else if (r.ended) Object.assign(x, { t: ms(r.last) || now, status: "Arrived" });
+      else Object.assign(x, { t: fr24Eta(r, recs, now), status: "EnRoute", airborne: true, approx: true });
+      x.hm = clockText(x.t);
+      arr.push(x);
+    }
+  }
+  return { arr, dep };
+}
+
+// Hora aproximada de llegada de un vuelo en el aire: lo que tardó el mismo avión en la ida (Sevilla → origen)
+// o, si no se sabe, 2 h 30 desde que despegó.
+function fr24Eta(r, recs, now) {
+  const ms = (s) => (s ? Date.parse(s) : NaN);
+  const out = recs.filter((o) => o.reg === r.reg && o.orig === HOME_ICAO && o.dest === r.orig && ms(o.takeoff) && ms(o.landed))
+    .sort((p, q) => ms(q.takeoff) - ms(p.takeoff))[0];
+  const dur = out ? ms(out.landed) - ms(out.takeoff) : 150 * 60e3;
+  const off = ms(r.takeoff);
+  return isNaN(off) ? Math.max(now, ms(r.first) + 20 * 60e3) + dur : off + dur;
+}
+
 // ---------- Acciones ----------
 
 async function load() {
+  if (DATA_SOURCE === "FR24") return loadFr24();
   const key = localStorage.getItem(KEY_STORE);
   if (!key) { showSetup(true); return; }
   if (!/^[A-Z]{3}$/.test(state.airport)) { render(); return; }
@@ -735,6 +897,30 @@ async function load() {
     state.error = e instanceof TypeError ? "No se ha podido conectar con AeroDataBox. Comprueba la conexión." : e.message;
   } finally {
     if (code === state.airport) { state.loading = false; render(); }
+  }
+}
+
+async function loadFr24() {
+  const token = localStorage.getItem(FR_STORE);
+  if (!token) { showSetup(true); return; }
+  state.loading = true; state.error = ""; render();
+  try {
+    // Lo guardado se ve al momento; después se pregunta lo nuevo.
+    const saved = fr24Day();
+    if (saved && saved.day === localStamp(new Date()).slice(0, 10) && !state.data) {
+      state.data = buildTurns(fr24Flights(saved, Date.now())); state.loadedAt = saved.to; state.scrollToNow = true; render();
+    }
+    const { day, calls } = await fr24Refresh(token, (n) => { state.frNote = `Consultando Flightradar24… ${n}`; render(); });
+    const now = Date.now();
+    state.offsetMin = -new Date(now).getTimezoneOffset();
+    state.data = buildTurns(fr24Flights(day, now));
+    state.loadedAt = now;
+    state.frNote = `Flightradar24: ${Object.keys(day.recs).length} vuelos · ${calls} consulta${calls === 1 ? "" : "s"}`;
+    state.scrollToNow = true;
+  } catch (e) {
+    state.error = e instanceof TypeError ? "No se ha podido conectar con Flightradar24. Comprueba la conexión." : e.message;
+  } finally {
+    state.loading = false; render();
   }
 }
 
@@ -762,9 +948,11 @@ async function enrichFromFR24(code, flights, token) {
 function showSetup(on) {
   $("setup").classList.toggle("hidden", !on);
   if (on) {
+    // Con solo Flightradar24 no hace falta la clave de AeroDataBox.
+    $("adbSetup").classList.toggle("hidden", DATA_SOURCE === "FR24");
     $("keyInput").value = localStorage.getItem(KEY_STORE) || "";
     $("frInput").value = localStorage.getItem(FR_STORE) || "";
-    $("keyInput").focus();
+    $(DATA_SOURCE === "FR24" ? "frInput" : "keyInput").focus();
   }
   render();
 }
@@ -784,18 +972,20 @@ function init() {
   $("keyChange").addEventListener("click", () => showSetup($("setup").classList.contains("hidden")));
   $("keySave").addEventListener("click", () => {
     const k = $("keyInput").value.trim();
-    if (!k) return;
-    localStorage.setItem(KEY_STORE, k);
     const fr = $("frInput").value.trim();
+    if (DATA_SOURCE === "FR24" ? !fr : !k) return;
+    if (k) localStorage.setItem(KEY_STORE, k);
     if (fr) localStorage.setItem(FR_STORE, fr); else localStorage.removeItem(FR_STORE);
     showSetup(false);
     load();
   });
   $("keyInput").addEventListener("keydown", (e) => { if (e.key === "Enter") $("keySave").click(); });
+  $("frInput").addEventListener("keydown", (e) => { if (e.key === "Enter") $("keySave").click(); });
   setInterval(render, 30000); // el reloj y los estados avanzan sin volver a pedir datos
 
   // La app es solo para Sevilla.
-  if (!localStorage.getItem(KEY_STORE)) showSetup(true); else load();
+  if (DATA_SOURCE === "FR24") load(); // sin token, load() abre la pantalla de la clave
+  else if (!localStorage.getItem(KEY_STORE)) showSetup(true); else load();
   render();
 }
 
