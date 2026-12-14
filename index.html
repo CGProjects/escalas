@@ -133,7 +133,7 @@
     .card .times .h { font-size: 24px; }
     .route { font-size: 28px; }
     .guess { justify-self: start; }
-    .info { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+    .info { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   }
 </style>
 <link rel="manifest" href="manifest.webmanifest">
@@ -177,7 +177,7 @@
   <div class="wrap">
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
-    <span id="appVersion">v1.23 &middot; 14/12/2026 03:43</span>
+    <span id="appVersion">v1.24 &middot; 14/12/2026 03:47</span>
   </div>
 </footer>
 <script>
@@ -655,7 +655,7 @@ function predictStands(turns) {
 }
 
 // Lo que se ve al desplegar la tarjeta (solo si hay salida): horas de cierre, previsión de stand, y puerta,
-// terminal y mostradores de facturación de la salida.
+// terminal de la salida (la facturación se quitó en la v1.24).
 // - Cierre muelle: SIEMPRE 1 h antes de la salida programada.
 // - Cierre embarque: 15 min antes de la salida programada. Solo si el avión llega tarde y la escala real
 //   (llegada real o estimada → salida estimada) es de menos de 30 min: 10 min antes de la salida estimada,
@@ -668,7 +668,7 @@ function detailsHtml(turn) {
   const short = late && d.t - a.t < 30 * 60e3;
   const embarque = short ? `${clockText(d.t - 10 * 60e3)} <em>estimado</em>` : clockText(dSched - 15 * 60e3);
   const items = [["Cierre muelle", clockText(dSched - 60 * 60e3)], ["Cierre embarque", embarque, true],
-    ["Previsión stand", turn.stand], ["Puerta", d.gate], ["Terminal", d.terminal], ["Facturación", d.desk]].filter(([, v]) => v);
+    ["Previsión stand", turn.stand], ["Puerta", d.gate], ["Terminal", d.terminal]].filter(([, v]) => v);
   return `<div class="info">${items.map(([k, v, html]) => `<div><span>${k}</span><b>${html ? v : esc(v)}</b></div>`).join("")}</div>`;
 }
 
