@@ -45,6 +45,12 @@
   .now-line { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; color: var(--amber); font-weight: 600; font-size: 14px; scroll-margin-top: 8px; }
   .now-line::before, .now-line::after { content: ""; flex: 1; height: 2px; background: var(--amber); opacity: .6; }
   .hint { margin: 10px 0 0; font-size: 13px; color: var(--muted); line-height: 1.4; }
+  .search { position: relative; margin: 12px 0 0; }
+  #search { width: 100%; height: 42px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 0 42px 0 12px; }
+  #search::placeholder { color: var(--muted); }
+  #search::-webkit-search-cancel-button { display: none; }
+  #search:focus { outline: 2px solid var(--sky); outline-offset: 1px; }
+  #searchClear { position: absolute; right: 4px; top: 4px; width: 34px; height: 34px; border: 0; background: none; color: var(--muted); font-size: 16px; }
 
   main { flex: 1; padding-bottom: 24px; }
   /* Una sola columna, de arriba a abajo, también en el ordenador. */
@@ -90,6 +96,7 @@
   .reg { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--soft); }
   .reg strong { color: var(--text); font-weight: 600; letter-spacing: .03em; }
   .guess { align-self: flex-start; font-size: 12.5px; font-weight: 600; color: #fcd9a0; border: 1px dashed #7a5a24; border-radius: 6px; padding: 2px 8px; }
+  .guess.swap { color: #ffd6d2; border: 1px solid #8a3a34; background: #3a1d1d; }
   .times { display: flex; align-items: center; gap: 12px; }
   .times .t { flex: none; display: flex; flex-direction: column; }
   .times .t.r { align-items: flex-end; text-align: right; }
@@ -149,7 +156,12 @@
       <div id="clock">--:--</div>
     </div>
     <p id="summary" class="summary"></p>
-    <p class="hint">Aeropuerto de Sevilla. Solo vuelos de Ryanair, por hora programada de llegada. Cada una une una llegada con la siguiente salida del mismo avión (por matrícula o, si falta, por número de vuelo). Los vuelos sin pareja salen solos.</p>
+    <p class="hint">Aeropuerto de Sevilla. Solo vuelos de Ryanair, por hora programada de salida. Cada una une una llegada con la siguiente salida del mismo avión (por matrícula o, si falta, por número de vuelo). Los vuelos sin pareja salen solos.</p>
+    <div class="search">
+      <label for="search" class="sr">Buscar</label>
+      <input id="search" type="search" autocomplete="off" spellcheck="false" placeholder="Buscar matrícula, vuelo, origen o destino">
+      <button id="searchClear" class="hidden" type="button" aria-label="Borrar búsqueda">✕</button>
+    </div>
   </div>
 </header>
 
@@ -162,7 +174,7 @@
       <label class="field" for="keyInput">Clave de RapidAPI
         <input id="keyInput" type="password" autocomplete="off" spellcheck="false">
       </label>
-      <p>Opcional: con un token de la API de <strong>Flightradar24</strong> la app busca las matrículas que AeroDataBox no da, en los vuelos que ya han despegado. Gasta créditos de tu plan (unos 1–2 por vuelo).</p>
+      <p>Opcional: con un token de la API de <strong>Flightradar24</strong> la app busca las matrículas que AeroDataBox no da, en las llegadas que ya han despegado (cada vuelo una sola vez). Gasta créditos de tu plan (unos 1–2 por vuelo).</p>
       <label class="field" for="frInput">Token de Flightradar24 (opcional)
         <input id="frInput" type="password" autocomplete="off" spellcheck="false">
       </label>
@@ -178,7 +190,7 @@
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
     <button id="keyChange" class="btn" type="button">Clave API</button>
-    <span id="appVersion">v1.14 &middot; 14/12/2026 02:29</span>
+    <span id="appVersion">v1.15 &middot; 14/12/2026 02:44</span>
   </div>
 </footer>
 <script>
@@ -189,7 +201,9 @@
 const API_HOST = "aerodatabox.p.rapidapi.com";
 const KEY_STORE = "escalas.key";
 const FR_STORE = "escalas.fr24";
-const BEFORE_H = 5, AFTER_MIN = 6 * 60 + 55; // ventana de consulta: 5 h antes y 6 h 55 min después (máx. 12 h)
+// Ventana de consulta (una sola consulta: AeroDataBox admite menos de 12 h): 1 h 55 min antes y 10 h después.
+const BEFORE_MIN = 115, AFTER_MIN = 10 * 60;
+const KEEP_PAST_H = 3; // las escalas terminadas hace más de 3 h no se muestran
 
 const AIRPORTS = {
   MAD: "Madrid", BCN: "Barcelona", PMI: "Palma", AGP: "Málaga", ALC: "Alicante", SVQ: "Sevilla", VLC: "Valencia",
@@ -223,7 +237,7 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const pad = (n) => String(n).padStart(2, "0");
 
-let state = { airport: "SVQ", scrollToNow: false, open: new Set(), data: null, loadedAt: null, offsetMin: null, loading: false, error: "" };
+let state = { airport: "SVQ", q: "", scrollToNow: false, open: new Set(), data: null, loadedAt: null, offsetMin: null, loading: false, error: "" };
 
 // ---------- Datos de la API ----------
 
@@ -233,7 +247,7 @@ function localStamp(d) {
 
 async function fetchFlights(code, key) {
   const now = new Date();
-  const from = localStamp(new Date(now.getTime() - BEFORE_H * 3600e3));
+  const from = localStamp(new Date(now.getTime() - BEFORE_MIN * 60e3));
   const to = localStamp(new Date(now.getTime() + AFTER_MIN * 60e3));
   const url = `https://${API_HOST}/flights/airports/iata/${code}/${from}/${to}` +
     "?withLeg=false&direction=Both&withCancelled=true&withCodeshared=false&withCargo=false&withPrivate=false&withLocation=false";
@@ -346,9 +360,9 @@ function fr24Match(x) {
   for (const r of recs) {
     const off = t(r.datetime_takeoff || r.first_seen);
     if (isNaN(off)) continue;
-    // Llegada: despegó antes y como mucho 10 h antes (con 2 h de margen si va muy retrasado).
+    // Llegada: despegó antes y como mucho FR_LOOKBACK_H antes (con 2 h de margen si va muy retrasado).
     // Salida: despegó cerca de su hora (±3 h).
-    const diff = x.dir === "arr" ? (off < x.t + 2 * 3600e3 && x.t - off < 10 * 3600e3 ? Math.abs(x.t - off) : Infinity) : Math.abs(off - x.t) < 3 * 3600e3 ? Math.abs(off - x.t) : Infinity;
+    const diff = x.dir === "arr" ? (off < x.t + 2 * 3600e3 && x.t - off < FR_LOOKBACK_H * 3600e3 ? Math.abs(x.t - off) : Infinity) : Math.abs(off - x.t) < 3 * 3600e3 ? Math.abs(off - x.t) : Infinity;
     if (diff < bestDiff) { bestDiff = diff; best = r; }
   }
   return best;
@@ -359,9 +373,12 @@ function fr24Match(x) {
 // Devuelve cuántas matrículas hay y si ha cambiado algo.
 function applyFr24(wanted) {
   let found = 0, changed = false;
+  const now = Date.now();
   for (const x of wanted) {
     const r = fr24Match(x);
     if (!r) continue;
+    // «Sigue volando» solo vale si el dato es reciente: ya no se vuelve a preguntar para saber si aterrizó.
+    const fresh = now - ((fr24Cache.get(x.no) || {}).at || 0) < 10 * 60e3;
     if (r.reg && (!x.reg || x.regFrom === "FR24")) {
       if (x.regFrom !== "FR24") changed = true;
       x.reg = cleanReg(r.reg); x.regFrom = "FR24"; found++;
@@ -372,37 +389,39 @@ function applyFr24(wanted) {
       x.t = landed; x.hm = clockText(landed); x.status = "Arrived"; x.airborne = false;
       if (x.sched) x.late = Math.round((landed - x.sched.ms) / 60000);
       changed = true;
-    } else if (!!x.airborne === !!r.flight_ended) { x.airborne = !r.flight_ended; changed = true; }
+    } else {
+      const air = fresh && !r.flight_ended;
+      if (!!x.airborne !== air) { x.airborne = air; changed = true; }
+    }
   }
   return { found, changed };
 }
 
-// Llegadas que ya deberían haber aterrizado (o casi) y aún no constan como aterrizadas.
-const IN_AIR = (x, now) => x.dir === "arr" && x.status !== "Arrived" && !CANCELLED.includes(x.status) &&
-  x.status !== "Diverted" && x.t <= now + 60 * 60e3; // 1 h antes, por si aterriza antes de hora
+// Ahorro de créditos de Flightradar24 (se paga por cada vuelo devuelto):
+// - Solo se pregunta por LLEGADAS sin matrícula: el avión que llega es el que define la escala.
+//   Las salidas ya hechas no se preguntan.
+// - Solo cuando probablemente ya han despegado (llegada en 2 h o menos); antes no habría datos.
+// - Cada vuelo se pregunta una vez (caché 24 h); si aún no había datos, se reintenta pasados 10 min.
+// - No se vuelve a preguntar para saber si ha aterrizado: eso lo dice AeroDataBox al actualizar.
+// - Se busca solo FR_LOOKBACK_H horas antes de cada llegada, para no traer (y pagar) vuelos de ayer.
+const FR_LOOKBACK_H = 6;
 
 // onStep(hechas, total) se llama tras cada tanda, para ir pintando la lista con lo conseguido.
 async function addRegsFromFR24(flights, token, onStep) {
   const now = Date.now();
-  const okNo = (x) => /^[A-Z0-9]{2}\d+$/.test(x.no) && !CANCELLED.includes(x.status);
-  const flown = (x) => !x.reg && (x.dir === "arr" ? x.t <= now + 4 * 3600e3 : x.status === "Departed" || x.t <= now + 10 * 60e3);
-  const wanted = flights.arr.concat(flights.dep).filter((x) => okNo(x) && (flown(x) || IN_AIR(x, now)));
-  // Se pregunta por los números sin datos (o sin datos hace más de 10 min) y por las llegadas que
-  // aún no constan como aterrizadas, si su consulta tiene más de 5 min.
+  const wanted = flights.arr.filter((x) => !x.reg && /^[A-Z0-9]{2}\d+$/.test(x.no) && !CANCELLED.includes(x.status) &&
+    x.t <= now + 2 * 3600e3);
   const age = (no) => { const c = fr24Cache.get(no); return c ? now - c.at : Infinity; };
-  const ask = [...new Set(wanted.filter((x) => {
-    const r = fr24Match(x);
-    if (!r) return age(x.no) > 10 * 60e3;
-    return IN_AIR(x, now) && !r.datetime_landed && age(x.no) > 5 * 60e3;
-  }).map((x) => x.no))];
+  // Por orden de hora, para que cada tanda abarque poco tiempo.
+  const ask = [...new Set(wanted.filter((x) => !fr24Match(x) && age(x.no) > 10 * 60e3).sort((p, q) => p.t - q.t).map((x) => x.no))];
   let { found, changed } = applyFr24(wanted);
   if (onStep && changed) onStep(0, Math.max(1, Math.ceil(ask.length / 10)));
   if (ask.length) {
-    const from = Math.min(...wanted.map((x) => x.t)) - 10 * 3600e3;
     const total = Math.ceil(ask.length / 10);
     for (let i = 0; i < ask.length; i += 10) {
       if (onStep) onStep(i / 10, total);
       const part = ask.slice(i, i + 10);
+      const from = Math.min(...wanted.filter((x) => part.includes(x.no)).map((x) => x.t)) - FR_LOOKBACK_H * 3600e3;
       const recs = await fr24Summary(token, part, from, now);
       const slim = (r) => ({ flight: r.flight, reg: r.reg, datetime_takeoff: r.datetime_takeoff, first_seen: r.first_seen,
         datetime_landed: r.datetime_landed, flight_ended: r.flight_ended });
@@ -434,7 +453,31 @@ function buildTurns(flights) {
   }
   // Salidas sin llegada en la ventana: solo la salida.
   for (const d of D) if (!used.has(d)) turns.push({ a: null, d });
+  markSwaps(turns, dep);
   return { turns: pairByNumber(turns) };
+}
+
+// Cambio de avión: la llegada se une por matrícula con una salida, pero había otra salida «suya» por
+// número (nº de vuelo seguido, mismo aeropuerto, después de la llegada y en 4 h): p. ej. llega de VLC
+// y estaba previsto que volviera a VLC, pero el avión se va a FCO.
+// (En una base, el avión sale primero a CGN y vuelve: esa salida es anterior a la llegada y no cuenta.)
+function markSwaps(turns, dep) {
+  for (const t of turns) {
+    const { a, d } = t;
+    if (!a || !d || !a.reg || a.reg !== d.reg) continue;
+    if (isReturnOf(a, d)) continue;
+    const planned = dep.find((x) => x !== d && !CANCELLED.includes(x.status) && isReturnOf(a, x));
+    if (planned) t.swap = planned;
+  }
+}
+
+function flightNum(no) { const m = /^([A-Z0-9]{2})(\d+)$/.exec(no); return m ? { al: m[1], n: +m[2] } : null; }
+
+// ¿Es d la vuelta prevista de la llegada a? Números seguidos, mismo aeropuerto, salida 0–4 h después.
+function isReturnOf(a, d) {
+  const na = flightNum(a.no), nd = flightNum(d.no);
+  return !!(na && nd && na.al === nd.al && Math.abs(nd.n - na.n) === 1 && d.other === a.other &&
+    d.t > a.t && d.t - a.t <= 4 * 3600e3);
 }
 
 // Apoyo cuando falta la matrícula (AeroDataBox no la da en muchos vuelos): une una llegada y una salida
@@ -543,6 +586,7 @@ function cardHtml(turn, c, now) {
       <div class="head"><h3 class="route">${esc(route)}</h3><span class="chip ${c.chip}">${esc(c.label)}</span></div>
       <div class="reg">${PLANE}<span>${reg ? `Matrícula <strong>${esc(reg)}</strong>` : "Matrícula sin asignar"}${model ? " · " + esc(model) : ""}</span></div>
       ${turn.byNumber ? `<div class="guess">Unida por nº de vuelo</div>` : ""}
+      ${turn.swap ? `<div class="guess swap">Cambio de avión · estaba previsto ${esc(turn.swap.no)} a ${esc(turn.swap.other)}</div>` : ""}
       <div class="times">
         <div class="t">${side(a, true)}</div>
         <div class="mid">${planned !== null ? `<span class="gt" title="Tiempo de escala programado">${fmtDur(planned)}</span>` : ""}<div class="bar"><span style="width:${prog.toFixed(0)}%"></span></div></div>
@@ -578,6 +622,12 @@ function detailsHtml({ a, d }) {
   return `<div class="info">${items.map(([k, v, html]) => `<div><span>${k}</span><b>${html ? v : esc(v)}</b></div>`).join("")}</div>`;
 }
 
+// Buscador: sin tildes, mayúsculas, espacios ni guiones («eiift» encuentra EI-IFT, «colonia» encuentra CGN).
+const searchKey = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[\s-]+/g, "");
+function turnText({ a, d }) {
+  return [a, d].filter(Boolean).map((x) => [x.no, x.reg, x.other, x.otherCity].map(searchKey).join("|")).join("|");
+}
+
 function render() {
   const now = Date.now();
   $("clock").textContent = clockText(now);
@@ -589,17 +639,23 @@ function render() {
 
   if (!state.data) { $("summary").textContent = ""; if (!state.loading) list.innerHTML = ""; return; }
 
-  // Un solo listado con todas las escalas, por hora PROGRAMADA de llegada (o de salida si no hay llegada).
+  // Un solo listado con todas las escalas, por hora PROGRAMADA de salida (o de llegada si no hay salida).
   // Los retrasos no cambian el orden: se ven en rojo en la tarjeta.
+  // Las escalas terminadas hace más de 3 h (por su hora real o estimada) no se muestran.
   const planned = (x) => (x.sched ? x.sched.ms : x.t);
-  const all = state.data.turns.map((t) => ({ t, c: classify(t, now), at: planned(t.a || t.d) })).sort((p, q) => p.at - q.at);
+  const ended = (t, c) => c.kind === "done" && Math.max(...[t.a, t.d].filter(Boolean).map((x) => x.t)) < now - KEEP_PAST_H * 3600e3;
+  const shown = state.data.turns.map((t) => ({ t, c: classify(t, now), at: planned(t.d || t.a) }))
+    .filter((x) => !ended(x.t, x.c)).sort((p, q) => p.at - q.at);
+  const q = searchKey(state.q);
+  const all = q ? shown.filter((x) => turnText(x.t).includes(q)) : shown;
   const count = (k) => all.filter((x) => x.c.kind === k).length;
-  $("summary").textContent = `${all.length} escalas · ${count("ground")} en tierra · ${count("next")} próximas · ${count("done")} hechas`;
+  $("summary").textContent = `${q ? `${all.length} de ${shown.length}` : all.length} escalas · ${count("ground")} en tierra · ${count("next")} próximas · ${count("done")} hechas`;
   // La línea «Ahora» va antes de la primera escala que todavía no ha empezado.
   const cut = all.findIndex((x) => x.at > now);
   const nowLine = `<div class="now-line" id="nowLine"><span>Ahora · ${clockText(now)}</span></div>`;
   const cards = all.map((x, i) => (i === cut ? nowLine : "") + cardHtml(x.t, x.c, now)).join("") + (cut === -1 ? nowLine : "");
-  list.innerHTML = all.length ? `<div class="grid">${cards}</div>` : `<div class="empty">No hay vuelos en estas horas.</div>`;
+  list.innerHTML = all.length ? `<div class="grid">${cards}</div>`
+    : `<div class="empty">${q ? "Ninguna escala coincide con la búsqueda." : "No hay vuelos en estas horas."}</div>`;
   if (state.scrollToNow) {
     state.scrollToNow = false;
     const el = $("nowLine");
@@ -666,6 +722,10 @@ function showSetup(on) {
 }
 
 function init() {
+  const search = $("search"), clear = $("searchClear");
+  const setQ = (v) => { state.q = v; clear.classList.toggle("hidden", !v); render(); };
+  search.addEventListener("input", () => setQ(search.value));
+  clear.addEventListener("click", () => { search.value = ""; setQ(""); search.focus(); });
   $("refresh").addEventListener("click", load);
   // Recordar qué tarjetas están desplegadas («toggle» no sube por el árbol: se escucha en captura).
   $("list").addEventListener("toggle", (e) => {
