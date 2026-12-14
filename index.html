@@ -67,7 +67,7 @@
   .chev { margin-left: auto; width: 10px; height: 10px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); transition: transform .15s; }
   .card[open] .chev { transform: rotate(-135deg); }
   .more { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
-  .info { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .info { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .info div { display: flex; flex-direction: column; }
   .info span { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
   .info b { font-size: 13.5px; font-weight: 600; }
@@ -133,7 +133,7 @@
     .card .times .h { font-size: 24px; }
     .route { font-size: 28px; }
     .guess { justify-self: start; }
-    .info { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+    .info { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   }
 </style>
 <link rel="manifest" href="manifest.webmanifest">
@@ -177,7 +177,7 @@
   <div class="wrap">
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
-    <span id="appVersion">v1.24 &middot; 14/12/2026 03:47</span>
+    <span id="appVersion">v1.25 &middot; 14/12/2026 03:49</span>
   </div>
 </footer>
 <script>
@@ -609,7 +609,7 @@ function cardHtml(turn, c, now) {
   // Desplegable solo si hay algo que no esté ya en la tarjeta.
   const more = detailsHtml(turn);
   const body = `
-      <div class="airline">${airlineHtml}${more ? `<span class="chev" aria-hidden="true"></span>` : ""}</div>
+      <div class="airline">${airlineHtml}</div>
       <div class="head"><h3 class="route">${esc(route)}</h3><span class="chip ${c.chip}">${esc(c.label)}</span></div>
       <div class="reg">${PLANE}<span>${reg ? `Matrícula <strong>${esc(reg)}</strong>${[a, d].some((x) => x && x.regFrom === "deducida") ? ` <span class="ded">(deducida por ida y vuelta)</span>` : ""}` : "Matrícula sin asignar"}${model ? " · " + esc(model) : ""}</span></div>
       ${turn.byNumber ? `<div class="guess">Unida por nº de vuelo</div>` : ""}
@@ -668,7 +668,7 @@ function detailsHtml(turn) {
   const short = late && d.t - a.t < 30 * 60e3;
   const embarque = short ? `${clockText(d.t - 10 * 60e3)} <em>estimado</em>` : clockText(dSched - 15 * 60e3);
   const items = [["Cierre muelle", clockText(dSched - 60 * 60e3)], ["Cierre embarque", embarque, true],
-    ["Previsión stand", turn.stand], ["Puerta", d.gate], ["Terminal", d.terminal]].filter(([, v]) => v);
+    ["Previsión stand", turn.stand], ["Puerta", d.gate]].filter(([, v]) => v);
   return `<div class="info">${items.map(([k, v, html]) => `<div><span>${k}</span><b>${html ? v : esc(v)}</b></div>`).join("")}</div>`;
 }
 
