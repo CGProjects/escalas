@@ -164,10 +164,17 @@
   .moves .e.late { color: var(--red); } .moves .e.early { color: #86efac; }
   .moves .none { font-size: 13.5px; color: var(--muted); padding: 4px 2px; }
   .card.flash { outline: 2px solid var(--sky); outline-offset: 2px; }
+  /* v1.35: todo el ancho de la pantalla; el resumen sin barra de scroll propia (cifras en 3 columnas y
+     listas cortas para que quepa entero a la vista). */
   @media (min-width: 1180px) {
-    .wrap { max-width: 1400px; }
-    .layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 24px; align-items: start; }
-    .dash { display: block; position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow: auto; padding-bottom: 12px; }
+    .wrap { max-width: none; padding: 0 28px; }
+    .layout { display: grid; grid-template-columns: minmax(0, 1fr) clamp(380px, 30vw, 560px); gap: 28px; align-items: start; }
+    .dash { display: block; position: sticky; top: 12px; }
+    .dash .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .dash h3 { margin-top: 14px; }
+    .tile { padding: 8px 12px; }
+    .tile b { font-size: 22px; }
+    .moves .go { padding: 6px 10px; }
   }
 </style>
 <link rel="manifest" href="manifest.webmanifest">
@@ -214,7 +221,7 @@
   <div class="wrap">
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
-    <span id="appVersion">v1.34 &middot; 14/12/2026 17:24</span>
+    <span id="appVersion">v1.35 &middot; 14/12/2026 17:28</span>
   </div>
 </footer>
 <script>
@@ -961,9 +968,9 @@ function dashHtml(shown, now) {
       ${tile("Retraso medio", avg === null ? "—" : `${signed(avg)} <small>min</small>`)}
     </div>
     <h3>Próximos movimientos</h3>
-    <ul class="moves">${moves.slice(0, 8).map(row).join("") || `<li class="none">No quedan movimientos.</li>`}</ul>
+    <ul class="moves">${moves.slice(0, 6).map(row).join("") || `<li class="none">No quedan movimientos.</li>`}</ul>
     <h3>Retrasos de 15 min o más</h3>
-    <ul class="moves">${late.slice(0, 8).map(row).join("") || `<li class="none">Ninguno ahora mismo.</li>`}</ul>`;
+    <ul class="moves">${late.slice(0, 5).map(row).join("") || `<li class="none">Ninguno ahora mismo.</li>`}</ul>`;
 }
 
 // Lleva a la tarjeta de una escala (desde el resumen): la abre, la centra y la resalta un momento.
