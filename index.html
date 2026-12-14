@@ -256,7 +256,7 @@
   <div class="wrap">
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
-    <span id="appVersion">v1.53 &middot; 14/12/2026 22:43</span>
+    <span id="appVersion">v1.54 &middot; 14/12/2026 22:46</span>
   </div>
 </footer>
 <div id="gridModal" class="modal hidden"></div>
@@ -561,6 +561,11 @@ function orphanDepartures(flights, now) {
 }
 
 // Salidas ya hechas unidas a una llegada sin matrícula real de la salida (por nº de vuelo o deducida).
+function looseGoneDepartures(flights, now) {
+  const { turns } = buildTurns(flights);
+  return turns.filter((t) => !t.a && t.d && !t.d.reg && !CANCELLED.includes(t.d.status) && /^[A-Z0-9]{2}\d+$/.test(t.d.no) && hasLeft(t.d, now))
+    .map((t) => t.d);
+}
 function guessedDepartures(flights, now) {
   // También la salida prevista que hizo otro avión (aviso «Cambio de avión»), para poner su matrícula.
   const { turns } = buildTurns(flights);
@@ -639,6 +644,9 @@ async function addRegsFromFR24(flights, onStep) {
   found += await ask(guessedDepartures(flights, now));
   // 4) Salidas ya hechas, solo si hay un avión «en tierra» que no se sabe en cuál se fue.
   found += await ask(orphanDepartures(flights, now));
+  // 5) (v1.54) Salidas ya hechas, sueltas y sin matrícula (p. ej. el RAK de la mañana si nadie tenía la app
+  //    abierta a esa hora): se pregunta una sola vez por vuelo. El Worker guarda 24 h los vuelos terminados.
+  found += await ask(looseGoneDepartures(flights, now).filter((x) => age(x.no) === Infinity));
   if (onStep) onStep(step, step);
   return found;
 }
