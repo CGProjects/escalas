@@ -142,6 +142,33 @@
     .guess { justify-self: start; }
     .info { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   }
+  /* Resumen del día (v1.34): solo en pantalla ancha, a la derecha de las tarjetas y fijo al bajar. */
+  .dash { display: none; }
+  .dash h2 { margin: 0 0 10px; font-size: 18px; }
+  .dash h3 { margin: 18px 0 8px; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .07em; }
+  .tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .tile { background: var(--card); border: 1px solid var(--line-soft); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; }
+  .tile .lbl { font-size: 12.5px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+  .tile b { font-size: 24px; font-weight: 600; color: var(--text); }
+  .tile small { font-size: 13px; color: var(--muted); font-weight: 600; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+  .dot.done { background: var(--done); } .dot.board { background: var(--amber); } .dot.air { background: var(--violet); }
+  .dot.next { border: 1.5px solid #8b97ad; } .dot.cancel { background: #c0564a; }
+  .moves { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+  .moves .go { width: 100%; display: flex; align-items: baseline; gap: 8px; text-align: left; background: var(--card); border: 1px solid var(--line-soft); border-radius: 10px; padding: 8px 10px; color: var(--text); font: inherit; cursor: pointer; }
+  .moves .go:hover { border-color: var(--line); }
+  .moves .go:focus-visible { outline: 2px solid var(--sky); outline-offset: 1px; }
+  .moves .hh { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .moves .what { flex: 1; font-size: 13.5px; color: var(--soft); }
+  .moves .e { font-size: 12.5px; font-weight: 600; color: var(--sky); }
+  .moves .e.late { color: var(--red); } .moves .e.early { color: #86efac; }
+  .moves .none { font-size: 13.5px; color: var(--muted); padding: 4px 2px; }
+  .card.flash { outline: 2px solid var(--sky); outline-offset: 2px; }
+  @media (min-width: 1180px) {
+    .wrap { max-width: 1400px; }
+    .layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 24px; align-items: start; }
+    .dash { display: block; position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow: auto; padding-bottom: 12px; }
+  }
 </style>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -176,7 +203,10 @@
 <main>
   <div class="wrap">
     <div id="status" class="msg hidden" role="status"></div>
-    <div id="list"></div>
+    <div class="layout">
+      <div id="list"></div>
+      <aside id="dash" class="dash" aria-label="Resumen del día"></aside>
+    </div>
   </div>
 </main>
 
@@ -184,7 +214,7 @@
   <div class="wrap">
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
-    <span id="appVersion">v1.33 &middot; 14/12/2026 16:52</span>
+    <span id="appVersion">v1.34 &middot; 14/12/2026 17:24</span>
   </div>
 </footer>
 <script>
@@ -195,7 +225,7 @@
 // Desde la v1.23 la app pide los datos al intermediario de Cloudflare (carpeta 4-proxy-cloudflare), que guarda
 // las claves de AeroDataBox y Flightradar24 y una caché compartida: la web no pide ninguna clave.
 const WORKER = "https://escalas.escalas-proxy.workers.dev";
-const OLD_STORES = ["escalas.key", "escalas.fr24", "escalas.airport", "escalas.fr24day"]; // claves y datos de versiones anteriores
+const OLD_STORES = ["escalas.key", "escalas.fr24", "escalas.airport", "escalas.fr24day", "escalas.fr24cache"]; // claves y datos de versiones anteriores
 // La ventana de consulta la decide el Worker: desde las 05:00 del día (1 o 2 consultas de AeroDataBox de 12 h).
 // Desde la v1.26 se muestran todas las escalas que devuelve, también las ya terminadas.
 
@@ -320,7 +350,8 @@ function normalizeAll(raw) {
 // Flightradar24 (resumen de vuelos «light», filtrado por número de vuelo: se paga por vuelo devuelto).
 // Lo ya conseguido se guarda 24 h en el dispositivo, para no volver a pagarlo al actualizar o reabrir.
 
-const FR_CACHE_STORE = "escalas.fr24cache";
+// v1.34: «fr24cache2» (la anterior no guardaba fr24_id ni callsign, que hacen falta para abrir el vuelo en el mapa).
+const FR_CACHE_STORE = "escalas.fr24cache2";
 const iso = (ms) => new Date(ms).toISOString().slice(0, 19);
 // número de vuelo → { records, at }. Se guarda en el dispositivo 24 h, para no volver a pagar al reabrir la app.
 const fr24Cache = (() => {
@@ -744,8 +775,9 @@ function cardHtml(turn, c, now) {
     // Desde la v1.29: en grande SIEMPRE la hora programada (STA / STD); debajo, en pequeño y de color, la
     // real (ya llegó / ya salió) o la estimada si es distinta: rojo si va 5 min o más tarde, verde si va
     // 5 min o más antes, azul si va en hora.
-    // Enlace a Flightradar24 del vuelo de llegada (v1.33): el vuelo en directo si FR24 ya lo tiene; si no, su página.
-    const link = isArr && /^[A-Z0-9]{2}\d+$/.test(x.no) ? ` <a class="fr24" href="https://www.flightradar24.com/${x.fr24Live ? esc(x.fr24Live) : "data/flights/" + esc(x.no.toLowerCase())}" target="_blank" rel="noopener" title="Ver en Flightradar24">FR24 ↗</a>` : "";
+    // Enlace al MAPA de Flightradar24 con el vuelo de llegada (v1.34): solo cuando FR24 ya tiene el vuelo
+    // (despegado o recién aterrizado); antes no hay nada que ver en el mapa.
+    const link = isArr && x.fr24Live ? ` <a class="fr24" href="https://www.flightradar24.com/${esc(x.fr24Live)}" target="_blank" rel="noopener" title="Ver el vuelo en el mapa de Flightradar24">Mapa ↗</a>` : "";
     if (!x.sched) return `<span class="h">${esc(x.hm)}</span><span class="n">${esc(x.no)} ${verb}${link}</span>`;
     const real = isArr ? hasLanded(x, now) : hasLeft(x, now);
     const diff = Math.round((x.t - x.sched.ms) / 60000);
@@ -777,8 +809,8 @@ function cardHtml(turn, c, now) {
         <div class="t r">${side(d, false)}</div>
       </div>`;
   const cls = `card ${c.kind}${c.chip === "board" || c.chip === "air" ? " " + c.chip : ""}`;
-  if (!more) return `<article class="${cls}"><div class="body">${body}</div></article>`;
   const key = turnKey(turn);
+  if (!more) return `<article class="${cls}" data-key="${esc(key)}"><div class="body">${body}</div></article>`;
   return `<details class="${cls}" data-key="${esc(key)}"${state.open.has(key) ? " open" : ""}>
     <summary>${body}</summary>
     <div class="more">${more}</div>
@@ -881,6 +913,67 @@ function render() {
     if (el) el.scrollIntoView({ block: "start" });
   }
   $("updated").textContent = state.loadedAt ? `Actualizado a las ${clockText(state.loadedAt)}${state.frNote ? " · " + state.frNote : ""}` : "";
+  $("dash").innerHTML = dashHtml(shown, now);
+}
+
+// ---------- Resumen del día (v1.34, solo en pantalla ancha, a la derecha de las tarjetas) ----------
+// Cifras con su nombre escrito (sin gráfico: el color de cada estado solo acompaña a la palabra) y dos
+// listas: próximos movimientos y retrasos de 15 min o más. Siempre de todo el día, sin la búsqueda.
+// Tocar un vuelo de las listas lleva a su tarjeta.
+function dashHtml(shown, now) {
+  const kind = (k) => shown.filter((x) => x.c.kind === k).length;
+  const air = shown.filter((x) => x.c.chip === "air").length;
+  const cancelled = shown.filter((x) => x.c.chip === "cancel").length;
+  const tile = (label, value, tone) => `<div class="tile"><span class="lbl">${tone ? `<i class="dot ${tone}"></i>` : ""}${label}</span><b>${value}</b></div>`;
+
+  // Puntualidad de las salidas ya hechas: puntual si sale como mucho 15 min tarde.
+  const gone = shown.map((x) => x.t.d).filter((d) => d && d.sched && !CANCELLED.includes(d.status) && hasLeft(d, now));
+  const delay = (d) => Math.round((d.t - d.sched.ms) / 60000);
+  const onTime = gone.filter((d) => delay(d) <= 15).length;
+  const avg = gone.length ? Math.round(gone.reduce((s, d) => s + delay(d), 0) / gone.length) : null;
+  const signed = (m) => (m > 0 ? `+${m}` : m < 0 ? `−${-m}` : "0");
+
+  // Próximos movimientos (llegadas sin aterrizar y salidas sin salir), por hora estimada.
+  const moves = [];
+  for (const { t } of shown) {
+    if (t.a && !CANCELLED.includes(t.a.status) && !hasLanded(t.a, now)) moves.push({ x: t.a, arr: true, t });
+    if (t.d && !CANCELLED.includes(t.d.status) && !hasLeft(t.d, now)) moves.push({ x: t.d, arr: false, t });
+  }
+  moves.sort((p, q) => p.x.t - q.x.t);
+  const late = moves.filter((m) => m.x.late >= 15).sort((p, q) => q.x.late - p.x.late);
+  const row = (m) => {
+    const x = m.x, sched = x.sched ? clockText(x.sched.ms) : x.hm;
+    const tone = x.late >= 5 ? " late" : x.late <= -5 ? " early" : "";
+    const est = x.sched && x.t !== x.sched.ms ? `<span class="e${tone}">${esc(x.hm)}</span>` : "";
+    return `<li><button type="button" class="go" data-go="${esc(turnKey(m.t))}"><span class="hh">${esc(sched)}</span>${est}` +
+      `<span class="what">${esc(x.no)} ${m.arr ? "llega de" : "sale a"} ${esc(x.other)}</span>${x.late >= 15 ? `<span class="e late">+${x.late}</span>` : ""}</button></li>`;
+  };
+
+  return `<h2>Resumen del día</h2>
+    <div class="tiles">
+      ${tile("Escalas", shown.length)}${tile("Hechas", kind("done"), "done")}
+      ${tile("En tierra", kind("ground"), "board")}${tile("Volando", air, "air")}
+      ${tile("Próximas", kind("next") - air, "next")}${tile("Canceladas", cancelled, cancelled ? "cancel" : "")}
+    </div>
+    <h3>Salidas hechas</h3>
+    <div class="tiles">
+      ${tile("Salidas", gone.length)}${tile("Puntuales (≤ 15 min)", gone.length ? `${onTime} <small>${Math.round(onTime / gone.length * 100)} %</small>` : "—")}
+      ${tile("Retraso medio", avg === null ? "—" : `${signed(avg)} <small>min</small>`)}
+    </div>
+    <h3>Próximos movimientos</h3>
+    <ul class="moves">${moves.slice(0, 8).map(row).join("") || `<li class="none">No quedan movimientos.</li>`}</ul>
+    <h3>Retrasos de 15 min o más</h3>
+    <ul class="moves">${late.slice(0, 8).map(row).join("") || `<li class="none">Ninguno ahora mismo.</li>`}</ul>`;
+}
+
+// Lleva a la tarjeta de una escala (desde el resumen): la abre, la centra y la resalta un momento.
+function goToTurn(key) {
+  const el = [...document.querySelectorAll("#list [data-key]")].find((e) => e.dataset.key === key);
+  if (!el) return;
+  if (el.tagName === "DETAILS") { el.open = true; state.open.add(key); }
+  el.scrollIntoView({ block: "center", behavior: "smooth" });
+  el.classList.add("flash");
+  setTimeout(() => el.classList.remove("flash"), 1600);
 }
 
 // ---------- Acciones ----------
@@ -937,6 +1030,10 @@ function init() {
   clear.addEventListener("click", () => { search.value = ""; setQ(""); search.focus(); });
   $("refresh").addEventListener("click", load);
   // Recordar qué tarjetas están desplegadas («toggle» no sube por el árbol: se escucha en captura).
+  $("dash").addEventListener("click", (e) => {
+    const b = e.target.closest && e.target.closest("[data-go]");
+    if (b) goToTurn(b.dataset.go);
+  });
   $("list").addEventListener("toggle", (e) => {
     const el = e.target;
     if (!el.matches || !el.matches("details.card")) return;
