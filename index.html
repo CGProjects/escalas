@@ -268,7 +268,7 @@
   <div class="wrap">
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
-    <span id="appVersion">v1.58 &middot; 14/12/2026 23:51</span>
+    <span id="appVersion">v1.59 &middot; 15/12/2026 00:13</span>
   </div>
 </footer>
 <div id="gridModal" class="modal hidden"></div>
@@ -336,12 +336,12 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const pad = (n) => String(n).padStart(2, "0");
 
 // v1.51: solo hay «Modo parrilla». Sin parrilla de hoy, todo sale como antes (previsión por días anteriores).
-// Día siguiente (v1.52): desde las 22:30 (hora de Madrid) hasta las 05:00 se puede ver «Mañana».
+// Día siguiente (v1.52): desde las 22:30 (hora de Madrid) hasta las 03:00 (v1.59) se puede ver «Mañana».
 function nextOpen(ms = Date.now()) {
   const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Madrid", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
     .formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
   const m = +p.hour * 60 + +p.minute;
-  return m >= 22 * 60 + 30 || m < 5 * 60;
+  return m >= 22 * 60 + 30 || m < 3 * 60; // v1.59: hasta las 03:00
 }
 // Filtro por grupo de la parrilla (v1.58); se recuerda en el móvil.
 const GROUP_STORE = "escalas.group";
@@ -1042,7 +1042,7 @@ function turnText({ a, d, grid }) {
 function render() {
   const now = Date.now();
   $("clock").textContent = clockText(now);
-  // Hoy / Mañana: solo de 22:30 a 05:00. A las 05:00 se vuelve solo a «Hoy».
+  // Hoy / Mañana: solo de 22:30 a 03:00. A las 03:00 se vuelve solo a «Hoy».
   const open = nextOpen(now);
   if (!open && state.day === "manana" && !state.loading) { setDay("hoy"); return; }
   $("dayTabs").classList.toggle("hidden", !open);
