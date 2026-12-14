@@ -28,9 +28,6 @@
   .wrap { width: 100%; max-width: 980px; margin: 0 auto; padding: 0 16px; }
   .hidden { display: none !important; }
   /* Pestañas y Modo parrilla (v1.41) */
-  .tabs { display: flex; gap: 6px; margin-top: 14px; }
-  .tabs button { flex: 1; height: 42px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--muted); font-weight: 600; font-size: 15px; }
-  .tabs button[aria-selected="true"] { background: var(--sky); border-color: var(--sky); color: var(--sky-ink); }
   .gridbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 4px 0 14px; padding: 12px 14px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; font-size: 14px; color: var(--soft); line-height: 1.4; }
   .gridbar .grow { flex: 1 1 220px; }
   .gridbar .btn { height: 40px; font-size: 14px; }
@@ -227,10 +224,6 @@
       </div>
       <div id="clock">--:--</div>
     </div>
-    <div class="tabs" role="tablist" aria-label="Modo">
-      <button type="button" role="tab" data-mode="escalas" aria-selected="true">Escalas</button>
-      <button type="button" role="tab" data-mode="parrilla" aria-selected="false">Modo parrilla</button>
-    </div>
     <p id="summary" class="summary"></p>
     <p class="hint">Aeropuerto de Sevilla. Solo vuelos de Ryanair, por hora programada de salida. Cada una une una llegada con la siguiente salida del mismo avión (por matrícula o, si falta, por número de vuelo). Los vuelos sin pareja salen solos.</p>
     <div class="search">
@@ -256,7 +249,7 @@
   <div class="wrap">
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
-    <span id="appVersion">v1.50 &middot; 14/12/2026 22:29</span>
+    <span id="appVersion">v1.51 &middot; 14/12/2026 22:33</span>
   </div>
 </footer>
 <div id="gridModal" class="modal hidden"></div>
@@ -323,7 +316,8 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const pad = (n) => String(n).padStart(2, "0");
 
-let state = { mode: "escalas", grid: null, review: null, forecast: {}, airport: "SVQ", q: "", scrollToNow: false, open: new Set(), data: null, loadedAt: null, offsetMin: null, loading: false, error: "" };
+// v1.51: solo hay «Modo parrilla». Sin parrilla de hoy, todo sale como antes (previsión por días anteriores).
+let state = { mode: "parrilla", grid: null, review: null, forecast: {}, airport: "SVQ", q: "", scrollToNow: false, open: new Set(), data: null, loadedAt: null, offsetMin: null, loading: false, error: "" };
 
 // ---------- Datos de la API ----------
 
@@ -997,7 +991,6 @@ function turnText({ a, d, grid }) {
 function render() {
   const now = Date.now();
   $("clock").textContent = clockText(now);
-  for (const b of document.querySelectorAll("[data-mode]")) b.setAttribute("aria-selected", String(b.dataset.mode === state.mode));
   const bar = $("gridBar");
   if (state.mode === "parrilla") { if (!bar.querySelector("#gridFile") || bar.dataset.v !== gridBarKey()) { bar.innerHTML = gridBarHtml(); bar.dataset.v = gridBarKey(); } bar.classList.remove("hidden"); }
   else bar.classList.add("hidden");
@@ -1153,7 +1146,6 @@ async function enrichFromFR24(code, flights) {
 // - Matrícula: la de FR24 manda; si no coincide con la parrilla, la tarjeta lo avisa.
 const TESS_URL = "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";
 const GRID_CODE_STORE = "escalas.gridCode";
-const MODE_STORE = "escalas.mode";
 
 async function fetchGrid(code) {
   const res = await fetch(`${WORKER}/parrilla?ap=${code}`);
@@ -1173,7 +1165,7 @@ function gridBarHtml() {
   const g = state.grid, n = g && g.rows ? g.rows.length : 0;
   const when = g && g.savedAt ? clockText(Date.parse(g.savedAt)) : "";
   return `<div class="gridbar">
-    <span class="grow">${n ? `Parrilla de hoy: <b>${n}</b> filas · última subida a las ${esc(when)}` : "Aún no hay parrilla de hoy. Sin ella, las escalas se unen como en la otra pestaña."}</span>
+    <span class="grow">${n ? `Parrilla de hoy: <b>${n}</b> filas · última subida a las ${esc(when)}` : "Aún no hay parrilla de hoy. Sin ella, las escalas se unen con la previsión por días anteriores."}</span>
     <button type="button" class="btn primary" data-grid="photo">Subir foto</button>
     ${n ? `<button type="button" class="btn" data-grid="edit">Editar</button>` : ""}
     <input type="file" id="gridFile" accept="image/*" class="hidden">
@@ -1423,18 +1415,6 @@ async function onGridPhoto(file) {
   }
 }
 
-function setMode(mode) {
-  state.mode = mode;
-  try { localStorage.setItem(MODE_STORE, mode); } catch (e) { /* sin almacenamiento */ }
-  if (state.flights) state.data = buildTurns(state.flights);
-  render();
-  // Al entrar en la pestaña, se mira si alguien ha subido la parrilla mientras tanto.
-  if (mode === "parrilla") fetchGrid(state.airport).then((g) => {
-    state.grid = g;
-    if (state.flights && state.mode === "parrilla") { state.data = buildTurns(state.flights); render(); }
-  }).catch(() => {});
-}
-
 // La barra solo se repinta si cambia la parrilla (así no se pierde la foto elegida mientras se lee).
 function gridBarKey() { const g = state.grid; return g ? `${(g.rows || []).length}|${g.savedAt}` : "-"; }
 
@@ -1444,8 +1424,6 @@ function init() {
   search.addEventListener("input", () => setQ(search.value));
   clear.addEventListener("click", () => { search.value = ""; setQ(""); search.focus(); });
   $("refresh").addEventListener("click", load);
-  try { if (localStorage.getItem(MODE_STORE) === "parrilla") state.mode = "parrilla"; } catch (e) { /* sin almacenamiento */ }
-  for (const b of document.querySelectorAll("[data-mode]")) b.addEventListener("click", () => setMode(b.dataset.mode));
   $("gridBar").addEventListener("click", (e) => {
     const b = e.target.closest("[data-grid]");
     if (!b) return;
