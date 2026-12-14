@@ -256,7 +256,7 @@
   <div class="wrap">
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
-    <span id="appVersion">v1.55 &middot; 14/12/2026 22:51</span>
+    <span id="appVersion">v1.56 &middot; 14/12/2026 23:07</span>
   </div>
 </footer>
 <div id="gridModal" class="modal hidden"></div>
@@ -600,10 +600,12 @@ async function addRegsFromFR24(flights, onStep) {
     const every = (x) => (x.dir === "dep" ? 4 : x.takeoff ? 5 : 10) * 60e3;
     const nos = [...new Set(wanted.filter((x) => need(x) && age(x.no) > every(x)).sort((p, q) => p.t - q.t).map((x) => x.no))];
     const res = applyFr24(wanted);
-    if (onStep && res.changed) onStep(step, step + Math.max(1, Math.ceil(nos.length / 10)));
-    for (let i = 0; i < nos.length; i += 10) {
-      const part = nos.slice(i, i + 10);
-      if (onStep) onStep(step, step + Math.ceil((nos.length - i) / 10));
+    if (onStep && res.changed) onStep(step, step + Math.max(1, Math.ceil(nos.length / 15)));
+    // v1.56: tandas de 15 (FR24 cobra 1 crédito por consulta vacía y 2 por vuelo devuelto: cuantas menos
+    // consultas, mejor; los vuelos sin datos dentro de una consulta con datos no cuestan nada).
+    for (let i = 0; i < nos.length; i += 15) {
+      const part = nos.slice(i, i + 15);
+      if (onStep) onStep(step, step + Math.ceil((nos.length - i) / 15));
       const recs = await fr24Summary(part, Math.min(...wanted.filter((x) => part.includes(x.no)).map(since)));
       for (const no of part) fr24Cache.set(no, { records: recs.filter((r) => r.flight === no).map(slim), at: now });
       saveFr24Cache();
@@ -633,23 +635,29 @@ async function addRegsFromFR24(flights, onStep) {
   // 1) Llegadas que llegan en 4 h o menos: su matrícula real y si ya vienen volando (AeroDataBox no lo
   //    dice: pone «Expected» hasta que aterrizan). Si aún no han despegado no devuelve nada y no gasta;
   //    se vuelve a mirar a los 10 min. Una vez visto el despegue, no se pregunta más.
-  found += await ask(flights.arr.filter((x) => ok(x) && x.t <= now + 4 * 3600e3));
+  // v1.56: FR24 no ve el avión hasta que va a salir del origen (despega de mediana 12 min después de su hora
+  // programada; alguno sale 5 min antes): se empieza a preguntar 5 min antes de esa hora (cada consulta vacía cuesta).
+  const s1 = flights.arr.filter((x) => ok(x) && x.t <= now + 4 * 3600e3 && (!x.originSched || now >= x.originSched - 5 * 60e3));
   // 2) Salidas que ya deberían estar saliendo (pasó su hora programada o estimada, en las últimas 3 h) y
   //    que AeroDataBox no da por salidas: si aún no han despegado, su hora estimada se va moviendo.
   //    Desde la v1.28 también desde 40 min antes: en cuanto el avión enciende el transpondedor, Flightradar24
   //    da su matrícula real (confirma o corrige la unión por nº de vuelo o la previsión por días anteriores).
-  found += await ask(flights.dep.filter((x) => ok(x) && x.status !== "Departed" && x.t0 <= now + 40 * 60e3 && x.t0 > now - 3 * 3600e3));
+  //    v1.56: desde 12 min antes (FR24 no ve las salidas de Sevilla antes de unos 11 min de su hora).
+  const s2 = flights.dep.filter((x) => ok(x) && x.status !== "Departed" && x.t0 <= now + 12 * 60e3 &&
+    (x.t0 > now - 3 * 3600e3 || x.t > now - 3600e3)); // v1.56: y si va muy retrasada, mientras no se vea su despegue
   // 3) Salidas ya hechas que se unieron sin matrícula real (por nº de vuelo o deducida): comprueba qué
   //    avión las hizo de verdad (puede que la hiciera otro avión que ya estaba en tierra).
-  found += await ask(guessedDepartures(flights, now));
+  const s3 = guessedDepartures(flights, now);
   // 4) Salidas ya hechas, solo si hay un avión «en tierra» que no se sabe en cuál se fue.
-  found += await ask(orphanDepartures(flights, now));
+  const s4 = orphanDepartures(flights, now);
   // 5) (v1.54) Salidas ya hechas, sueltas y sin matrícula (p. ej. el RAK de la mañana si nadie tenía la app
   //    abierta a esa hora): se pregunta una sola vez por vuelo. El Worker guarda 24 h los vuelos terminados.
   //    v1.55: también si la última consulta fue antes de que pudiera verse el despegue (respuesta vacía guardada
   //    en el móvil desde por la mañana). Como mucho una vez más: después la consulta ya es posterior.
   const askedAt = (no) => { const c = fr24Cache.get(no); return c ? c.at : -Infinity; };
-  found += await ask(looseGoneDepartures(flights, now).filter((x) => !fr24Match(x) && askedAt(x.no) < x.t0 + 30 * 60e3));
+  const s5 = looseGoneDepartures(flights, now).filter((x) => !fr24Match(x) && askedAt(x.no) < x.t0 + 30 * 60e3);
+  // v1.56: todo en una sola ronda de consultas (antes, una por cada grupo).
+  found += await ask([...new Set([...s1, ...s2, ...s3, ...s4, ...s5])]);
   if (onStep) onStep(step, step);
   return found;
 }
