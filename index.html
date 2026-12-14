@@ -256,7 +256,7 @@
   <div class="wrap">
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
-    <span id="appVersion">v1.56 &middot; 14/12/2026 23:07</span>
+    <span id="appVersion">v1.57 &middot; 14/12/2026 23:12</span>
   </div>
 </footer>
 <div id="gridModal" class="modal hidden"></div>
@@ -1210,7 +1210,7 @@ function gridBarHtml() {
   return `<div class="gridbar">
     <span class="grow">${n ? `Parrilla de ${state.day === "manana" ? "mañana" : "hoy"}: <b>${n}</b> filas · última subida a las ${esc(when)}` : `Aún no hay parrilla de ${state.day === "manana" ? "mañana" : "hoy"}. Sin ella, las escalas se unen con la previsión por días anteriores.`}</span>
     <button type="button" class="btn primary" data-grid="photo">Subir foto</button>
-    ${n ? `<button type="button" class="btn" data-grid="edit">Editar</button>` : ""}
+    ${n ? `<button type="button" class="btn" data-grid="edit">Editar</button><button type="button" class="btn" data-grid="clear">Borrar</button>` : ""}
     <input type="file" id="gridFile" accept="image/*" class="hidden">
   </div>`;
 }
@@ -1459,6 +1459,26 @@ async function onGridPhoto(file) {
 }
 
 // La barra solo se repinta si cambia la parrilla (así no se pierde la foto elegida mientras se lee).
+// Borra la parrilla del día que se está viendo (v1.57). Pide el código de la parrilla.
+async function clearGrid() {
+  const dia = state.day === "manana" ? "mañana" : "hoy";
+  if (!confirm(`¿Borrar la parrilla de ${dia} para todos?`)) return;
+  let saved = "";
+  try { saved = localStorage.getItem(GRID_CODE_STORE) || ""; } catch (e) { /* sin almacenamiento */ }
+  const code = (prompt("Código de la parrilla", saved) || "").trim();
+  if (!code) return;
+  try {
+    const res = await fetch(`${WORKER}/parrilla?ap=${state.airport}${dayQ()}`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code, clear: true })
+    });
+    if (!res.ok) throw new Error((await res.text()) || `Error ${res.status}`);
+    try { localStorage.setItem(GRID_CODE_STORE, code); } catch (e) { /* sin almacenamiento */ }
+    state.grid = await res.json();
+    if (state.flights) state.data = buildTurns(state.flights);
+    render();
+  } catch (e) { alert(`No se ha podido borrar: ${e.message}`); }
+}
+
 function gridBarKey() { const g = state.grid; return state.day + (g ? `${(g.rows || []).length}|${g.savedAt}` : "-"); }
 
 // Hoy / Mañana (v1.52). Al cambiar se vacía todo y se vuelve a cargar.
@@ -1480,6 +1500,7 @@ function init() {
     if (!b) return;
     if (b.dataset.grid === "photo") $("gridFile").click();
     else if (b.dataset.grid === "edit") openGridReview((state.grid && state.grid.rows) || [], true, "");
+    else if (b.dataset.grid === "clear") clearGrid();
   });
   $("gridBar").addEventListener("change", (e) => {
     if (e.target.id === "gridFile" && e.target.files[0]) { const f = e.target.files[0]; e.target.value = ""; onGridPhoto(f); }
