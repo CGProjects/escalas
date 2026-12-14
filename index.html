@@ -256,7 +256,7 @@
   <div class="wrap">
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
-    <span id="appVersion">v1.44 &middot; 14/12/2026 21:47</span>
+    <span id="appVersion">v1.45 &middot; 14/12/2026 22:00</span>
   </div>
 </footer>
 <div id="gridModal" class="modal hidden"></div>
@@ -458,6 +458,14 @@ function fr24Match(x) {
 // llegadas, si ya ha aterrizado (con su hora real) o si sigue volando.
 // Devuelve cuántas matrículas hay y si ha cambiado algo.
 const TAXI = 15 * 60e3;
+// ETA de FR24 ya pedidas (v1.45): nº de vuelo → { eta, at }. 12 h en el dispositivo.
+const ETA_STORE = "escalas.eta";
+const etaCache = (() => {
+  const m = new Map();
+  try { for (const [no, v] of JSON.parse(localStorage.getItem(ETA_STORE) || "[]")) if (Date.now() - v.at < 12 * 3600e3) m.set(no, v); } catch (e) { /* nada */ }
+  return m;
+})();
+function saveEtaCache() { try { localStorage.setItem(ETA_STORE, JSON.stringify([...etaCache])); } catch (e) { /* sin almacenamiento */ } }
 function applyFr24(wanted) {
   let found = 0, changed = false;
   const now = Date.now();
@@ -503,6 +511,12 @@ function applyFr24(wanted) {
         const est = Math.round((takeoff + (x.sched.ms - x.originSched) - TAXI) / 60e3) * 60e3;
         if (est !== x.t) { x.t = est; x.hm = clockText(est); x.late = Math.round((est - x.sched.ms) / 60000); changed = true; }
       }
+      // Si se pidió la ETA a FR24 (llegada retrasada), manda sobre nuestro cálculo.
+      const e = etaCache.get(x.no), etaMs = e && e.eta ? Math.round(Date.parse(e.eta) / 60e3) * 60e3 : NaN;
+      if (!isNaN(takeoff) && !isNaN(etaMs) && etaMs > takeoff) {
+        if (etaMs !== x.t) { x.t = etaMs; x.hm = clockText(etaMs); if (x.sched) x.late = Math.round((etaMs - x.sched.ms) / 60000); changed = true; }
+        x.etaFr24 = true;
+      }
       // Volando: ya despegó y no ha aterrizado. Antes de su hora estimada basta con el despegue; pasada
       // esa hora, solo si el dato es reciente (si no, se da por aterrizado como siempre).
       const air = !isNaN(takeoff) && !r.flight_ended && (fresh || now < x.t);
@@ -542,12 +556,20 @@ const FR_LOOKBACK_H = 6;
 // Salidas ya hechas, sin matrícula, que pueden ser las de un avión que sigue «en tierra» sin salida.
 // Se mira en las escalas ya formadas: llegadas con matrícula, aterrizadas y sin salida (ni unidas por
 // número), y salidas sueltas sin matrícula ya despegadas después de la primera de esas llegadas.
+// Vuelos de la parrilla de hoy (v1.45): para ahorrar consultas a FR24 que la parrilla ya responde.
+// (Se usa en las dos pestañas: la parrilla es la misma.) withReg: solo las filas con matrícula.
+function gridFlights(withReg) {
+  const rows = (state.grid && state.grid.rows) || [];
+  return new Set(rows.filter((r) => !withReg || r.reg).flatMap((r) => [r.in, r.out]).filter(Boolean));
+}
+
 function orphanDepartures(flights, now) {
   const { turns } = buildTurns(flights);
-  const orphans = turns.filter((t) => t.a && !t.d && !t.left && t.a.reg && !CANCELLED.includes(t.a.status) && t.a.t <= now);
+  const g = gridFlights(false); // con parrilla ya se sabe si el avión se queda o en qué salida se va
+  const orphans = turns.filter((t) => t.a && !t.d && !t.left && t.a.reg && !g.has(t.a.no) && !CANCELLED.includes(t.a.status) && t.a.t <= now);
   if (!orphans.length) return [];
   const first = Math.min(...orphans.map((t) => t.a.t));
-  return turns.filter((t) => !t.a && t.d && !t.d.reg && !CANCELLED.includes(t.d.status) && /^[A-Z0-9]{2}\d+$/.test(t.d.no) &&
+  return turns.filter((t) => !t.a && t.d && !t.d.reg && !g.has(t.d.no) && !CANCELLED.includes(t.d.status) && /^[A-Z0-9]{2}\d+$/.test(t.d.no) &&
     (t.d.status === "Departed" || t.d.t <= now) && t.d.t > first).map((t) => t.d);
 }
 
@@ -557,7 +579,8 @@ function guessedDepartures(flights, now) {
   const { turns } = buildTurns(flights);
   const guessed = turns.filter((t) => t.a && t.d && t.d.regFrom !== "FR24" && (t.byNumber || !t.d.reg || t.d.regFrom === "deducida"))
     .map((t) => t.d).concat(turns.filter((t) => t.lost && t.lost.regFrom !== "FR24").map((t) => t.lost));
-  return guessed.filter((d) => /^[A-Z0-9]{2}\d+$/.test(d.no) && hasLeft(d, now));
+  const g = gridFlights(false); // la parrilla ya dice qué avión hizo la salida
+  return guessed.filter((d) => /^[A-Z0-9]{2}\d+$/.test(d.no) && !g.has(d.no) && hasLeft(d, now));
 }
 
 // onStep(hechas, total) se llama tras cada tanda, para ir pintando la lista con lo conseguido.
@@ -621,11 +644,28 @@ async function addRegsFromFR24(flights, onStep) {
   //    dice: pone «Expected» hasta que aterrizan). Si aún no han despegado no devuelve nada y no gasta;
   //    se vuelve a mirar a los 10 min. Una vez visto el despegue, no se pregunta más.
   found += await ask(flights.arr.filter((x) => ok(x) && x.t <= now + 4 * 3600e3));
+  // 1b) ETA de FR24 (v1.45, 8 créditos por avión): solo llegadas ya despegadas que según nuestro cálculo llegan
+  //     15 min tarde o más y a menos de 1 h. Una vez por vuelo (el Worker la guarda y la comparte).
+  const etaWanted = flights.arr.filter((x) => ok(x) && x.takeoff && x.status !== "Arrived" && !etaCache.has(x.no) &&
+    x.late >= 15 && x.t > now && x.t - now <= 60 * 60e3).map((x) => x.no);
+  if (etaWanted.length) {
+    try {
+      const res = await fetch(`${WORKER}/eta?flights=${etaWanted.slice(0, 10).join(",")}`);
+      if (res.ok) {
+        const j = await res.json();
+        for (const no of Object.keys(j)) etaCache.set(no, { eta: j[no].eta, at: Date.now() });
+        saveEtaCache();
+        if (applyFr24(flights.arr).changed && onStep) onStep(step, step);
+      }
+    } catch (e) { /* sin ETA no pasa nada: se queda nuestro cálculo */ }
+  }
   // 2) Salidas que ya deberían estar saliendo (pasó su hora programada o estimada, en las últimas 3 h) y
   //    que AeroDataBox no da por salidas: si aún no han despegado, su hora estimada se va moviendo.
   //    Desde la v1.28 también desde 40 min antes: en cuanto el avión enciende el transpondedor, Flightradar24
   //    da su matrícula real (confirma o corrige la unión por nº de vuelo o la previsión por días anteriores).
-  found += await ask(flights.dep.filter((x) => ok(x) && x.status !== "Departed" && x.t0 <= now + 40 * 60e3 && x.t0 > now - 3 * 3600e3));
+  // v1.45: si la parrilla ya da su matrícula, antes de su hora no se pregunta (solo después, para ver el despegue).
+  const gReg = gridFlights(true);
+  found += await ask(flights.dep.filter((x) => ok(x) && x.status !== "Departed" && x.t0 <= now + (gReg.has(x.no) ? 0 : 40 * 60e3) && x.t0 > now - 3 * 3600e3));
   // 3) Salidas ya hechas que se unieron sin matrícula real (por nº de vuelo o deducida): comprueba qué
   //    avión las hizo de verdad (puede que la hiciera otro avión que ya estaba en tierra).
   found += await ask(guessedDepartures(flights, now));
@@ -893,7 +933,7 @@ function cardHtml(turn, c, now) {
       if (x.notOff && x.originSched && now > x.originSched + 10 * 60e3) est = `<span class="e late">Sin despegar · prog. ${esc(clockText(x.originSched))}</span>`;
     } else if (real || diff !== 0) {
       const tone = diff >= 5 ? " late" : diff <= -5 ? " early" : "";
-      est = `<span class="e${tone}">${real ? "Real" : "Est."} ${esc(x.hm)}${diff ? ` · ${diff > 0 ? "+" : "−"}${Math.abs(diff)}` : ""}</span>`;
+      est = `<span class="e${tone}">${real ? "Real" : "Est."} ${esc(x.hm)}${diff ? ` · ${diff > 0 ? "+" : "−"}${Math.abs(diff)}` : ""}${!real && x.etaFr24 ? " (FR24)" : ""}</span>`;
     }
     return `<span class="h">${esc(clockText(x.sched.ms))}</span>${est}<span class="n">${esc(x.no)} ${verb}</span>${link}`;
   };
