@@ -191,7 +191,7 @@
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
     <button id="keyChange" class="btn" type="button">Clave API</button>
-    <span id="appVersion">v1.16 &middot; 14/12/2026 02:49</span>
+    <span id="appVersion">v1.17 &middot; 14/12/2026 02:53</span>
   </div>
 </footer>
 <script>
@@ -399,39 +399,60 @@ function applyFr24(wanted) {
 }
 
 // Ahorro de créditos de Flightradar24 (se paga por cada vuelo devuelto):
-// - Solo se pregunta por LLEGADAS sin matrícula: el avión que llega es el que define la escala.
-//   Las salidas ya hechas no se preguntan.
+// - Se pregunta por las LLEGADAS sin matrícula: el avión que llega es el que define la escala.
 // - Solo cuando probablemente ya han despegado (llegada en 2 h o menos); antes no habría datos.
+// - Las salidas ya hechas solo se preguntan si hace falta: cuando hay un avión «en tierra» sin salida
+//   y salidas sin matrícula que despegaron después de que aterrizara (una de ellas es la suya).
 // - Cada vuelo se pregunta una vez (caché 24 h); si aún no había datos, se reintenta pasados 10 min.
 // - No se vuelve a preguntar para saber si ha aterrizado: eso lo dice AeroDataBox al actualizar.
 // - Se busca solo FR_LOOKBACK_H horas antes de cada llegada, para no traer (y pagar) vuelos de ayer.
 const FR_LOOKBACK_H = 6;
 
+// Salidas ya hechas, sin matrícula, que pueden ser las de un avión que sigue «en tierra» sin salida.
+// Se mira en las escalas ya formadas: llegadas con matrícula, aterrizadas y sin salida (ni unidas por
+// número), y salidas sueltas sin matrícula ya despegadas después de la primera de esas llegadas.
+function orphanDepartures(flights, now) {
+  const { turns } = buildTurns(flights);
+  const orphans = turns.filter((t) => t.a && !t.d && !t.left && t.a.reg && !CANCELLED.includes(t.a.status) && t.a.t <= now);
+  if (!orphans.length) return [];
+  const first = Math.min(...orphans.map((t) => t.a.t));
+  return turns.filter((t) => !t.a && t.d && !t.d.reg && !CANCELLED.includes(t.d.status) && /^[A-Z0-9]{2}\d+$/.test(t.d.no) &&
+    (t.d.status === "Departed" || t.d.t <= now) && t.d.t > first).map((t) => t.d);
+}
+
 // onStep(hechas, total) se llama tras cada tanda, para ir pintando la lista con lo conseguido.
 async function addRegsFromFR24(flights, token, onStep) {
   const now = Date.now();
-  const wanted = flights.arr.filter((x) => !x.reg && /^[A-Z0-9]{2}\d+$/.test(x.no) && !CANCELLED.includes(x.status) &&
-    x.t <= now + 2 * 3600e3);
   const age = (no) => { const c = fr24Cache.get(no); return c ? now - c.at : Infinity; };
-  // Por orden de hora, para que cada tanda abarque poco tiempo.
-  const ask = [...new Set(wanted.filter((x) => !fr24Match(x) && age(x.no) > 10 * 60e3).sort((p, q) => p.t - q.t).map((x) => x.no))];
-  let { found, changed } = applyFr24(wanted);
-  if (onStep && changed) onStep(0, Math.max(1, Math.ceil(ask.length / 10)));
-  if (ask.length) {
-    const total = Math.ceil(ask.length / 10);
-    for (let i = 0; i < ask.length; i += 10) {
-      if (onStep) onStep(i / 10, total);
-      const part = ask.slice(i, i + 10);
-      const from = Math.min(...wanted.filter((x) => part.includes(x.no)).map((x) => x.t)) - FR_LOOKBACK_H * 3600e3;
-      const recs = await fr24Summary(token, part, from, now);
-      const slim = (r) => ({ flight: r.flight, reg: r.reg, datetime_takeoff: r.datetime_takeoff, first_seen: r.first_seen,
-        datetime_landed: r.datetime_landed, flight_ended: r.flight_ended });
+  const slim = (r) => ({ flight: r.flight, reg: r.reg, datetime_takeoff: r.datetime_takeoff, first_seen: r.first_seen,
+    datetime_landed: r.datetime_landed, flight_ended: r.flight_ended });
+  // Desde cuándo buscar: llegadas, FR_LOOKBACK_H antes; salidas, 3 h antes de su hora.
+  const since = (x) => x.t - (x.dir === "arr" ? FR_LOOKBACK_H : 3) * 3600e3;
+  let found = 0, step = 0;
+
+  // Pregunta por los vuelos de la lista que aún no tienen datos, en tandas de 10 por orden de hora.
+  async function ask(wanted) {
+    const nos = [...new Set(wanted.filter((x) => !fr24Match(x) && age(x.no) > 10 * 60e3).sort((p, q) => p.t - q.t).map((x) => x.no))];
+    const res = applyFr24(wanted);
+    if (onStep && res.changed) onStep(step, step + Math.max(1, Math.ceil(nos.length / 10)));
+    for (let i = 0; i < nos.length; i += 10) {
+      const part = nos.slice(i, i + 10);
+      if (onStep) onStep(step, step + Math.ceil((nos.length - i) / 10));
+      const recs = await fr24Summary(token, part, Math.min(...wanted.filter((x) => part.includes(x.no)).map(since)), now);
       for (const no of part) fr24Cache.set(no, { records: recs.filter((r) => r.flight === no).map(slim), at: now });
       saveFr24Cache();
-      found = applyFr24(wanted).found;
+      applyFr24(wanted);
+      step++;
     }
-    if (onStep) onStep(total, total);
+    return applyFr24(wanted).found;
   }
+
+  // 1) Llegadas sin matrícula.
+  found += await ask(flights.arr.filter((x) => !x.reg && /^[A-Z0-9]{2}\d+$/.test(x.no) && !CANCELLED.includes(x.status) &&
+    x.t <= now + 2 * 3600e3));
+  // 2) Salidas ya hechas, solo si hay un avión «en tierra» que no se sabe en cuál se fue.
+  found += await ask(orphanDepartures(flights, now));
+  if (onStep) onStep(step, step);
   return found;
 }
 
