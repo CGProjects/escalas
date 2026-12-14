@@ -18,7 +18,7 @@
     --bg: #0b1220; --card: #131c2e; --line: #26324a; --line-soft: #1f2a40;
     --text: #f1f4f9; --muted: #9aa6ba; --soft: #b4bece;
     --amber: #f5a524; --amber-ink: #1a1203; --sky: #7dd3fc; --sky-ink: #06223a;
-    --red: #ff8a80; --done: #5b6880;
+    --red: #ff8a80; --done: #5b6880; --violet: #c4b5fd; --violet-ink: #1e1238;
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; background: var(--bg); color: var(--text); }
@@ -83,12 +83,14 @@
   .card.board { border-color: var(--amber); }  /* en tierra con salida: amarillo */
   .info em { font-style: normal; font-size: 11px; font-weight: 600; color: var(--amber); margin-left: 4px; }
   .card.next { opacity: .85; }
+  .card.air { opacity: 1; border-color: var(--violet); } /* volando hacia aquí: morado */
   .card.done { opacity: .72; }
   .card .head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
   .route { margin: 0; font-family: "Barlow Condensed", "Barlow", sans-serif; font-weight: 700; font-size: 30px; letter-spacing: .02em; white-space: nowrap; }
   .chip { flex: none; font-size: 13px; font-weight: 600; padding: 4px 10px; border-radius: 999px; border: 1px solid transparent; white-space: nowrap; }
   .chip.ground { background: var(--sky); color: var(--sky-ink); }
   .chip.board { background: var(--amber); color: var(--amber-ink); }
+  .chip.air { background: var(--violet); color: var(--violet-ink); }
   .chip.next { border-color: #3a4660; color: #d5dce7; }
   .chip.done { background: var(--line); color: #d5dce7; }
   .chip.cancel { background: #5a1f1f; color: #ffd6d2; }
@@ -177,7 +179,7 @@
   <div class="wrap">
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
-    <span id="appVersion">v1.25 &middot; 14/12/2026 03:49</span>
+    <span id="appVersion">v1.26 &middot; 14/12/2026 11:55</span>
   </div>
 </footer>
 <script>
@@ -189,8 +191,8 @@
 // las claves de AeroDataBox y Flightradar24 y una caché compartida: la web no pide ninguna clave.
 const WORKER = "https://escalas.escalas-proxy.workers.dev";
 const OLD_STORES = ["escalas.key", "escalas.fr24", "escalas.airport", "escalas.fr24day"]; // claves y datos de versiones anteriores
-// La ventana de consulta (3 h antes y 8 h 55 min después: una sola consulta de AeroDataBox) la decide el Worker.
-const KEEP_PAST_H = 3; // las escalas terminadas hace más de 3 h no se muestran
+// La ventana de consulta la decide el Worker: desde las 05:00 del día (1 o 2 consultas de AeroDataBox de 12 h).
+// Desde la v1.26 se muestran todas las escalas que devuelve, también las ya terminadas.
 
 const AIRPORTS = {
   MAD: "Madrid", BCN: "Barcelona", PMI: "Palma", AGP: "Málaga", ALC: "Alicante", SVQ: "Sevilla", VLC: "Valencia",
@@ -219,6 +221,13 @@ const cityName = (iata, apiName) => AIRPORTS[iata] || CITY_ES[iata] || apiName |
 const NOT_LANDING = ["Diverted", "Canceled", "CanceledUncertain"]; // pasada su hora, estos no se dan por aterrizados
 const NOT_GONE = ["Boarding", "GateClosed", "Delayed", "CheckIn", "Canceled", "CanceledUncertain"];
 const CANCELLED = ["Canceled", "CanceledUncertain"];
+const IN_AIR = ["EnRoute", "Departed", "Approaching"]; // estados de una llegada cuyo avión ya ha despegado del origen
+
+// ¿Ha aterrizado / ha salido ya? (lo mismo que usa la tarjeta). Pasada su hora estimada se da por hecho,
+// salvo que Flightradar24 diga que sigue volando o que el estado diga lo contrario.
+const hasLanded = (a, now) => a.status === "Arrived" || (a.t <= now && !NOT_LANDING.includes(a.status) && !a.airborne);
+const hasLeft = (d, now) => d.status === "Departed" || (d.t <= now && !NOT_GONE.includes(d.status));
+const plannedAt = (x) => (x.sched ? x.sched.ms : x.t); // hora programada (o la que haya)
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -357,18 +366,26 @@ function applyFr24(wanted) {
     if (!r) continue;
     // «Sigue volando» solo vale si el dato es reciente: ya no se vuelve a preguntar para saber si aterrizó.
     const fresh = now - ((fr24Cache.get(x.no) || {}).at || 0) < 10 * 60e3;
-    if (r.reg && (!x.reg || x.regFrom === "FR24")) {
-      if (x.regFrom !== "FR24") changed = true;
+    // La matrícula real de Flightradar24 manda sobre la prevista de AeroDataBox o la deducida.
+    if (r.reg) {
+      if (x.regFrom !== "FR24" || x.reg !== cleanReg(r.reg)) changed = true;
       x.reg = cleanReg(r.reg); x.regFrom = "FR24"; found++;
     }
-    if (x.dir !== "arr" || x.status === "Arrived") continue;
+    const takeoff = Date.parse(r.datetime_takeoff || "");
+    if (x.dir === "dep") {
+      if (!isNaN(takeoff) && x.status !== "Departed") { x.status = "Departed"; changed = true; }
+      continue;
+    }
+    if (x.status === "Arrived") continue;
     const landed = Date.parse(r.datetime_landed || "");
     if (!isNaN(landed)) {
       x.t = landed; x.hm = clockText(landed); x.status = "Arrived"; x.airborne = false;
       if (x.sched) x.late = Math.round((landed - x.sched.ms) / 60000);
       changed = true;
     } else {
-      const air = fresh && !r.flight_ended;
+      // Volando: ya despegó y no ha aterrizado. Antes de su hora estimada basta con el despegue; pasada
+      // esa hora, solo si el dato es reciente (si no, se da por aterrizado como siempre).
+      const air = !isNaN(takeoff) && !r.flight_ended && (fresh || now < x.t);
       if (!!x.airborne !== air) { x.airborne = air; changed = true; }
     }
   }
@@ -397,6 +414,15 @@ function orphanDepartures(flights, now) {
     (t.d.status === "Departed" || t.d.t <= now) && t.d.t > first).map((t) => t.d);
 }
 
+// Salidas ya hechas unidas a una llegada sin matrícula real de la salida (por nº de vuelo o deducida).
+function guessedDepartures(flights, now) {
+  // También la salida prevista que hizo otro avión (aviso «Cambio de avión»), para poner su matrícula.
+  const { turns } = buildTurns(flights);
+  const guessed = turns.filter((t) => t.a && t.d && t.d.regFrom !== "FR24" && (t.byNumber || !t.d.reg || t.d.regFrom === "deducida"))
+    .map((t) => t.d).concat(turns.filter((t) => t.lost && t.lost.regFrom !== "FR24").map((t) => t.lost));
+  return guessed.filter((d) => /^[A-Z0-9]{2}\d+$/.test(d.no) && hasLeft(d, now));
+}
+
 // onStep(hechas, total) se llama tras cada tanda, para ir pintando la lista con lo conseguido.
 async function addRegsFromFR24(flights, onStep) {
   const now = Date.now();
@@ -409,7 +435,9 @@ async function addRegsFromFR24(flights, onStep) {
 
   // Pregunta por los vuelos de la lista que aún no tienen datos, en tandas de 10 por orden de hora.
   async function ask(wanted) {
-    const nos = [...new Set(wanted.filter((x) => !fr24Match(x) && age(x.no) > 10 * 60e3).sort((p, q) => p.t - q.t).map((x) => x.no))];
+    // Sin datos, o (en llegadas) visto en tierra en el origen pero aún sin despegar: se vuelve a mirar a los 10 min.
+    const need = (x) => { const m = fr24Match(x); return !m || (x.dir === "arr" && !m.datetime_takeoff && !m.flight_ended); };
+    const nos = [...new Set(wanted.filter((x) => need(x) && age(x.no) > 10 * 60e3).sort((p, q) => p.t - q.t).map((x) => x.no))];
     const res = applyFr24(wanted);
     if (onStep && res.changed) onStep(step, step + Math.max(1, Math.ceil(nos.length / 10)));
     for (let i = 0; i < nos.length; i += 10) {
@@ -424,10 +452,15 @@ async function addRegsFromFR24(flights, onStep) {
     return applyFr24(wanted).found;
   }
 
-  // 1) Llegadas sin matrícula.
-  found += await ask(flights.arr.filter((x) => !x.reg && /^[A-Z0-9]{2}\d+$/.test(x.no) && !CANCELLED.includes(x.status) &&
-    x.t <= now + 2 * 3600e3));
-  // 2) Salidas ya hechas, solo si hay un avión «en tierra» que no se sabe en cuál se fue.
+  const ok = (x) => /^[A-Z0-9]{2}\d+$/.test(x.no) && !CANCELLED.includes(x.status);
+  // 1) Llegadas que llegan en 4 h o menos: su matrícula real y si ya vienen volando (AeroDataBox no lo
+  //    dice: pone «Expected» hasta que aterrizan). Si aún no han despegado no devuelve nada y no gasta;
+  //    se vuelve a mirar a los 10 min. Una vez visto el despegue, no se pregunta más.
+  found += await ask(flights.arr.filter((x) => ok(x) && x.t <= now + 4 * 3600e3));
+  // 2) Salidas ya hechas que se unieron sin matrícula real (por nº de vuelo o deducida): comprueba qué
+  //    avión las hizo de verdad (puede que la hiciera otro avión que ya estaba en tierra).
+  found += await ask(guessedDepartures(flights, now));
+  // 3) Salidas ya hechas, solo si hay un avión «en tierra» que no se sabe en cuál se fue.
   found += await ask(orphanDepartures(flights, now));
   if (onStep) onStep(step, step);
   return found;
@@ -440,6 +473,7 @@ function buildTurns(flights) {
 
   // Los cancelados y los que no tienen matrícula no se pueden unir: salen solos, en su propia tarjeta.
   const pairable = (x) => x.reg && !CANCELLED.includes(x.status);
+  const now = Date.now();
   const turns = [];
   for (const x of arr) if (!pairable(x)) turns.push({ a: x, d: null });
   for (const x of dep) if (!pairable(x)) turns.push({ a: null, d: x });
@@ -450,7 +484,7 @@ function buildTurns(flights) {
     // La siguiente salida del avión, siempre que no haya vuelto a llegar antes (si llega de PMI, sale a
     // FUE sin matrícula, vuelve de FUE y sale a BRI, la salida a BRI es de la llegada de FUE).
     const again = A.find((x) => x !== a && x.reg === a.reg && x.t > a.t);
-    const d = D.find((x) => !used.has(x) && x.reg === a.reg && x.t > a.t && (!again || x.t < again.t));
+    const d = D.find((x) => !used.has(x) && x.reg === a.reg && canFly(a, x, now) && (!again || x.t < again.t));
     if (d) used.add(d);
     // Sin salida, pero el avión volvió a llegar después: ya se fue (en una salida sin datos).
     turns.push({ a, d: d || null, left: !d && !!again });
@@ -458,7 +492,7 @@ function buildTurns(flights) {
   // Salidas sin llegada en la ventana: solo la salida.
   for (const d of D) if (!used.has(d)) turns.push({ a: null, d });
   markSwaps(turns, dep);
-  const result = pairByNumber(turns);
+  const result = pairByNumber(turns, now);
   predictStands(result);
   return { turns: result };
 }
@@ -481,6 +515,8 @@ function markSwaps(turns, dep) {
 // mismo. Si una de las dos patas no tiene matrícula, se le pone la de la otra, marcada como «deducida».
 function inferRegs(arr, dep) {
   const known = (x) => x.reg && x.regFrom !== "deducida";
+  // Se deduce de nuevo cada vez: si Flightradar24 trae después la matrícula real, la deducida no se queda pegada.
+  for (const x of arr.concat(dep)) if (x.regFrom === "deducida") { x.reg = ""; x.regFrom = ""; }
   for (const d of dep) {
     if (CANCELLED.includes(d.status)) continue;
     const r = arr.find((a) => !CANCELLED.includes(a.status) && isOutAndBack(d, a));
@@ -490,42 +526,59 @@ function inferRegs(arr, dep) {
   }
 }
 
-// ¿Es a la vuelta de la salida d? Números seguidos, mismo aeropuerto, llegada 0–8 h después de salir.
+// ¿Es a la vuelta de la salida d? Números seguidos, mismo aeropuerto y, por horario PROGRAMADO, la llegada
+// 0–8 h después de la salida (con horas estimadas, una llegada muy retrasada parecería la vuelta de una
+// salida que en realidad iba después: p. ej. llega de RAK a las 10:43 en vez de 08:10 y la salida a RAK
+// de las 08:40 la hace otro avión; eso no es una ida y vuelta).
 function isOutAndBack(d, a) {
   const nd = flightNum(d.no), na = flightNum(a.no);
+  const gap = plannedAt(a) - plannedAt(d);
   return !!(nd && na && nd.al === na.al && Math.abs(nd.n - na.n) === 1 && d.other === a.other &&
-    a.t > d.t && a.t - d.t <= 8 * 3600e3);
+    gap > 0 && gap <= 8 * 3600e3 && a.t > d.t);
 }
 
 function flightNum(no) { const m = /^([A-Z0-9]{2})(\d+)$/.exec(no); return m ? { al: m[1], n: +m[2] } : null; }
 
-// ¿Es d la vuelta prevista de la llegada a? Números seguidos, mismo aeropuerto, salida 0–4 h después.
+// ¿Es d la vuelta prevista de la llegada a? Números seguidos, mismo aeropuerto y, por horario PROGRAMADO,
+// la salida 0–4 h después de la llegada.
 function isReturnOf(a, d) {
   const na = flightNum(a.no), nd = flightNum(d.no);
+  const gap = plannedAt(d) - plannedAt(a);
   return !!(na && nd && na.al === nd.al && Math.abs(nd.n - na.n) === 1 && d.other === a.other &&
-    d.t > a.t && d.t - a.t <= 4 * 3600e3);
+    gap > 0 && gap <= 4 * 3600e3);
+}
+
+// ¿Puede el avión de la llegada a hacer la salida d? No, si la salida ya despegó (o despega, según la hora
+// estimada) antes de que aterrizara la llegada: entonces la hace otro avión que ya estaba en tierra.
+function canFly(a, d, now) {
+  if (d.t <= a.t) return false;
+  if (hasLeft(d, now) && !hasLanded(a, now)) return false;
+  return true;
 }
 
 // Apoyo cuando falta la matrícula (AeroDataBox no la da en muchos vuelos): une una llegada y una salida
 // sueltas de la misma compañía, con el mismo aeropuerto de origen y destino, números de vuelo seguidos
 // (FR4348 → FR4349) y la salida como mucho 4 h después. Se marca como «unida por nº de vuelo».
-function pairByNumber(turns) {
-  const num = (no) => { const m = /^([A-Z0-9]{2})(\d+)$/.exec(no); return m ? { al: m[1], n: +m[2] } : null; };
-  const open = (x) => x && !CANCELLED.includes(x.status) && num(x.no);
-  const arrOnly = turns.filter((t) => !t.d && open(t.a)).sort((p, q) => p.a.t - q.a.t);
+// Desde la v1.26: con horario programado y solo si el avión puede hacer la salida (canFly).
+function pairByNumber(turns, now) {
+  const open = (x) => x && !CANCELLED.includes(x.status) && flightNum(x.no);
+  const arrOnly = turns.filter((t) => !t.d && !t.left && open(t.a)).sort((p, q) => p.a.t - q.a.t);
   const depOnly = turns.filter((t) => !t.a && open(t.d));
   const taken = new Set();
   for (const ta of arrOnly) {
-    const a = ta.a, na = num(a.no);
-    const td = depOnly.filter((t) => {
-      if (taken.has(t)) return false;
-      const d = t.d, nd = num(d.no);
-      return nd.al === na.al && Math.abs(nd.n - na.n) === 1 && d.other === a.other &&
-        d.t > a.t && d.t - a.t <= 4 * 3600e3 && !(a.reg && d.reg && a.reg !== d.reg);
-    }).sort((p, q) => p.d.t - q.d.t)[0];
+    const a = ta.a;
+    const td = depOnly.filter((t) => !taken.has(t) && isReturnOf(a, t.d) && !(a.reg && t.d.reg && a.reg !== t.d.reg) &&
+      canFly(a, t.d, now)).sort((p, q) => p.d.t - q.d.t)[0];
     if (td) { taken.add(td); ta.d = td.d; ta.byNumber = true; }
   }
-  return turns.filter((t) => !taken.has(t));
+  const result = turns.filter((t) => !taken.has(t));
+  // Llegada sin salida cuya vuelta prevista (nº de vuelo seguido) la hace otro avión: se avisa en la tarjeta.
+  for (const t of result) {
+    if (!t.a || t.d || CANCELLED.includes(t.a.status)) continue;
+    const other = result.find((o) => o !== t && o.d && !CANCELLED.includes(o.d.status) && isReturnOf(t.a, o.d));
+    if (other) t.lost = other.d;
+  }
+  return result;
 }
 
 function parseOffset(s) {
@@ -546,14 +599,17 @@ function classify(turn, now) {
   const { a, d } = turn;
   // Aterrizado: si lo dice la API o Flightradar24, o si ya pasó su hora estimada (aunque el estado
   // guardado diga «en vuelo» o «retrasado»), salvo que Flightradar24 diga que sigue volando.
-  const landed = a && (a.status === "Arrived" || (a.t <= now && !NOT_LANDING.includes(a.status) && !a.airborne));
-  const gone = d && (d.status === "Departed" || (d.t <= now && !NOT_GONE.includes(d.status)));
+  const landed = a && hasLanded(a, now);
+  const gone = d && hasLeft(d, now);
   const min = (ms) => Math.max(0, Math.round(ms / 60000));
   const one = a || d;
   if (CANCELLED.includes(one.status)) return { kind: one.t > now ? "next" : "done", chip: "cancel", label: "Cancelado", sort: one.t > now ? one.t : -one.t };
   if (a && !landed) {
     const m = min(a.t - now);
-    const label = a.status === "Diverted" ? "Desviado" : a.t <= now ? "En vuelo · retrasado" : a.status === "Approaching" ? "Aproximando" : m < 60 ? `Llega en ${m} min` : `Llega ${a.hm}`;
+    const when = a.t <= now ? "retrasado" : m < 60 ? `llega en ${m} min` : `llega ${a.hm}`;
+    // Volando: el avión ya despegó del origen y viene hacia aquí (morado).
+    if (a.status !== "Diverted" && (a.airborne || IN_AIR.includes(a.status))) return { kind: "next", chip: "air", label: `Volando · ${when}`, sort: a.t };
+    const label = a.status === "Diverted" ? "Desviado" : a.t <= now ? "En vuelo · retrasado" : m < 60 ? `Llega en ${m} min` : `Llega ${a.hm}`;
     return { kind: "next", chip: "next", label, sort: a.t };
   }
   if (d && gone) return { kind: "done", chip: "done", label: `Salió ${d.hm}`, sort: -d.t };
@@ -614,12 +670,13 @@ function cardHtml(turn, c, now) {
       <div class="reg">${PLANE}<span>${reg ? `Matrícula <strong>${esc(reg)}</strong>${[a, d].some((x) => x && x.regFrom === "deducida") ? ` <span class="ded">(deducida por ida y vuelta)</span>` : ""}` : "Matrícula sin asignar"}${model ? " · " + esc(model) : ""}</span></div>
       ${turn.byNumber ? `<div class="guess">Unida por nº de vuelo</div>` : ""}
       ${turn.swap ? `<div class="guess swap">Cambio de avión · estaba previsto ${esc(turn.swap.no)} a ${esc(turn.swap.other)}</div>` : ""}
+      ${turn.lost ? `<div class="guess swap">Cambio de avión · ${esc(turn.lost.no)} a ${esc(turn.lost.other)} ${hasLeft(turn.lost, now) ? "salió" : "sale"} con otro avión${turn.lost.reg && turn.lost.regFrom !== "deducida" ? ` (${esc(turn.lost.reg)})` : ""}</div>` : ""}
       <div class="times">
         <div class="t">${side(a, true)}</div>
         <div class="mid">${planned !== null ? `<span class="gt" title="Tiempo de escala programado">${fmtDur(planned)}</span>` : ""}<div class="bar"><span style="width:${prog.toFixed(0)}%"></span></div></div>
         <div class="t r">${side(d, false)}</div>
       </div>`;
-  const cls = `card ${c.kind}${c.chip === "board" ? " board" : ""}`;
+  const cls = `card ${c.kind}${c.chip === "board" || c.chip === "air" ? " " + c.chip : ""}`;
   if (!more) return `<article class="${cls}"><div class="body">${body}</div></article>`;
   const key = turnKey(turn);
   return `<details class="${cls}" data-key="${esc(key)}"${state.open.has(key) ? " open" : ""}>
@@ -691,15 +748,14 @@ function render() {
 
   // Un solo listado con todas las escalas, por hora PROGRAMADA de salida (o de llegada si no hay salida).
   // Los retrasos no cambian el orden: se ven en rojo en la tarjeta.
-  // Las escalas terminadas hace más de 3 h (por su hora real o estimada) no se muestran.
-  const planned = (x) => (x.sched ? x.sched.ms : x.t);
-  const ended = (t, c) => c.kind === "done" && Math.max(...[t.a, t.d].filter(Boolean).map((x) => x.t)) < now - KEEP_PAST_H * 3600e3;
-  const shown = state.data.turns.map((t) => ({ t, c: classify(t, now), at: planned(t.d || t.a) }))
-    .filter((x) => !ended(x.t, x.c)).sort((p, q) => p.at - q.at);
+  // Se muestran todas desde las 05:00 (al abrir, la lista baja hasta «Ahora»).
+  const shown = state.data.turns.map((t) => ({ t, c: classify(t, now), at: plannedAt(t.d || t.a) }))
+    .sort((p, q) => p.at - q.at);
   const q = searchKey(state.q);
   const all = q ? shown.filter((x) => turnText(x.t).includes(q)) : shown;
   const count = (k) => all.filter((x) => x.c.kind === k).length;
-  $("summary").textContent = `${q ? `${all.length} de ${shown.length}` : all.length} escalas · ${count("ground")} en tierra · ${count("next")} próximas · ${count("done")} hechas`;
+  const air = all.filter((x) => x.c.chip === "air").length;
+  $("summary").textContent = `${q ? `${all.length} de ${shown.length}` : all.length} escalas · ${count("ground")} en tierra · ${air} volando · ${count("next") - air} próximas · ${count("done")} hechas`;
   // La línea «Ahora» va antes de la primera escala que todavía no ha empezado.
   const cut = all.findIndex((x) => x.at > now);
   const nowLine = `<div class="now-line" id="nowLine"><span>Ahora · ${clockText(now)}</span></div>`;
