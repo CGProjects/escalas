@@ -25,15 +25,15 @@
   body { font-family: "Barlow", system-ui, sans-serif; font-size: 15px; min-height: 100vh; display: flex; flex-direction: column; }
   button, input, select { font-family: inherit; font-size: inherit; color: inherit; }
   button { cursor: pointer; }
-  .wrap { width: 100%; max-width: 1240px; margin: 0 auto; padding: 0 16px; }
+  .wrap { width: 100%; max-width: 980px; margin: 0 auto; padding: 0 16px; }
   .hidden { display: none !important; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
   header { padding: 18px 0 10px; }
   .top { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; }
   .airport { display: flex; align-items: center; gap: 8px; }
-  #airportInput { width: 74px; height: 36px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 0 10px;
-    font-weight: 600; letter-spacing: .1em; text-transform: uppercase; }
+  .ap-code { height: 30px; display: inline-flex; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 0 10px;
+    font-weight: 600; letter-spacing: .1em; }
   #airportName { color: var(--muted); font-size: 13px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
   h1 { margin: 6px 0 0; font-family: "Barlow Condensed", "Barlow", sans-serif; font-weight: 700; font-size: 32px; letter-spacing: .005em; }
   #clock { font-family: "Barlow Condensed", "Barlow", sans-serif; font-size: 28px; font-weight: 500; color: var(--muted); white-space: nowrap; }
@@ -47,7 +47,9 @@
   .hint { margin: 10px 0 0; font-size: 13px; color: var(--muted); line-height: 1.4; }
 
   main { flex: 1; padding-bottom: 24px; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 12px; }
+  /* Una sola columna, de arriba a abajo, también en el ordenador. */
+  .grid { display: flex; flex-direction: column; gap: 12px; }
+  .grid > .card { align-self: stretch; }
   .card { background: var(--card); border: 1px solid var(--line-soft); border-radius: 16px; padding: 16px; display: block; align-self: start; }
   .card > summary, .card > .body { display: flex; flex-direction: column; gap: 9px; }
   .card > summary { list-style: none; cursor: pointer; }
@@ -71,7 +73,9 @@
   .kv .m, .leg .none { color: var(--muted); font-weight: 400; }
   .leg .none { margin: 0; font-size: 12.5px; }
   .early { color: #86efac; }
-  .card.ground, .card.board { border-color: var(--amber); } /* avión en tierra: marco amarillo */
+  .card.ground { border-color: var(--sky); }   /* en tierra sin salida asignada: azul */
+  .card.board { border-color: var(--amber); }  /* en tierra con salida: amarillo */
+  .info em { font-style: normal; font-size: 11px; font-weight: 600; color: var(--amber); margin-left: 4px; }
   .card.next { opacity: .85; }
   .card.done { opacity: .72; }
   .card .head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
@@ -113,6 +117,16 @@
   footer .wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
   footer .btn { height: 38px; font-size: 14px; }
   footer .grow { flex: 1; }
+  /* En pantalla ancha, cada tarjeta en horizontal: datos a la izquierda, horas y barra a la derecha. */
+  @media (min-width: 760px) {
+    .card { padding: 14px 20px; }
+    .card > summary, .card > .body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); column-gap: 32px; row-gap: 6px; align-items: center; }
+    .card .times { grid-column: 2; grid-row: 1 / span 3; }
+    .card .times .h { font-size: 24px; }
+    .route { font-size: 28px; }
+    .guess { justify-self: start; }
+    .info { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  }
 </style>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -129,18 +143,13 @@
   <div class="wrap">
     <div class="top">
       <div>
-        <div class="airport">
-          <label for="airportInput" class="sr">Aeropuerto (código IATA)</label>
-          <input id="airportInput" list="airportList" maxlength="3" autocomplete="off" spellcheck="false" placeholder="IATA">
-          <datalist id="airportList"></datalist>
-          <span id="airportName"></span>
-        </div>
+        <div class="airport"><span class="ap-code">SVQ</span><span id="airportName">Sevilla</span></div>
         <h1>Escalas de hoy</h1>
       </div>
       <div id="clock">--:--</div>
     </div>
     <p id="summary" class="summary"></p>
-    <p class="hint">Solo vuelos de Ryanair, por hora programada de llegada. Cada una une una llegada con la siguiente salida del mismo avión (por matrícula o, si falta, por número de vuelo). Los vuelos sin pareja salen solos.</p>
+    <p class="hint">Aeropuerto de Sevilla. Solo vuelos de Ryanair, por hora programada de llegada. Cada una une una llegada con la siguiente salida del mismo avión (por matrícula o, si falta, por número de vuelo). Los vuelos sin pareja salen solos.</p>
   </div>
 </header>
 
@@ -169,7 +178,7 @@
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
     <button id="keyChange" class="btn" type="button">Clave API</button>
-    <span id="appVersion">v1.13 &middot; 13/12/2026 23:20</span>
+    <span id="appVersion">v1.14 &middot; 14/12/2026 02:29</span>
   </div>
 </footer>
 <script>
@@ -179,7 +188,6 @@
 
 const API_HOST = "aerodatabox.p.rapidapi.com";
 const KEY_STORE = "escalas.key";
-const AP_STORE = "escalas.airport";
 const FR_STORE = "escalas.fr24";
 const BEFORE_H = 5, AFTER_MIN = 6 * 60 + 55; // ventana de consulta: 5 h antes y 6 h 55 min después (máx. 12 h)
 
@@ -215,7 +223,7 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const pad = (n) => String(n).padStart(2, "0");
 
-let state = { airport: "", scrollToNow: false, open: new Set(), data: null, loadedAt: null, offsetMin: null, loading: false, error: "" };
+let state = { airport: "SVQ", scrollToNow: false, open: new Set(), data: null, loadedAt: null, offsetMin: null, loading: false, error: "" };
 
 // ---------- Datos de la API ----------
 
@@ -489,8 +497,9 @@ function classify(turn, now) {
   }
   // En tierra
   // (El estado de embarque de la API no se muestra: solo el tiempo en tierra o lo que falta para salir.)
-  // En tierra siempre en amarillo (etiqueta, barra y marco); solo cambia el texto a «Sale en N min» a 20 min.
-  const chip = "board"; let label = a ? `En tierra · ${fmtDur(min(now - a.t))}` : "En tierra";
+  // En tierra con salida: amarillo (etiqueta, barra y marco); el texto cambia a «Sale en N min» a 20 min.
+  // En tierra sin salida asignada: azul.
+  const chip = d ? "board" : "ground"; let label = a ? `En tierra · ${fmtDur(min(now - a.t))}` : "En tierra";
   if (d && d.t - now <= 20 * 60000) label = `Sale en ${min(d.t - now)} min`;
   return { kind: "ground", chip, label, sort: d ? d.t : Infinity };
 }
@@ -554,24 +563,28 @@ function turnKey({ a, d }) {
   return `${k(a)}|${k(d)}`;
 }
 
-// Lo que se ve al desplegar la tarjeta: puerta, terminal y mostradores de facturación de la salida
-// (nada que ya esté en la tarjeta). Sin ninguno de esos datos, la tarjeta no es desplegable.
-function detailsHtml({ d }) {
+// Lo que se ve al desplegar la tarjeta (solo si hay salida): horas de cierre, y puerta, terminal y
+// mostradores de facturación de la salida.
+// - Cierre muelle: SIEMPRE 1 h antes de la salida programada.
+// - Cierre embarque: 15 min antes de la salida programada; si la escala real (llegada estimada o real →
+//   salida estimada) es de menos de 30 min, 10 min antes de la salida estimada, marcado «estimado».
+function detailsHtml({ a, d }) {
   if (!d) return "";
-  const items = [["Puerta", d.gate], ["Terminal", d.terminal], ["Facturación", d.desk]].filter(([, v]) => v);
-  if (!items.length) return "";
-  return `<div class="info">${items.map(([k, v]) => `<div><span>${k}</span><b>${esc(v)}</b></div>`).join("")}</div>`;
+  const dSched = d.sched ? d.sched.ms : d.t;
+  const short = a && d.t - a.t < 30 * 60e3;
+  const embarque = short ? `${clockText(d.t - 10 * 60e3)} <em>estimado</em>` : clockText(dSched - 15 * 60e3);
+  const items = [["Cierre muelle", clockText(dSched - 60 * 60e3)], ["Cierre embarque", embarque, true],
+    ["Puerta", d.gate], ["Terminal", d.terminal], ["Facturación", d.desk]].filter(([, v]) => v);
+  return `<div class="info">${items.map(([k, v, html]) => `<div><span>${k}</span><b>${html ? v : esc(v)}</b></div>`).join("")}</div>`;
 }
 
 function render() {
   const now = Date.now();
   $("clock").textContent = clockText(now);
-  $("airportName").textContent = state.airport ? (AIRPORTS[state.airport] || "") : "";
   const status = $("status"), list = $("list");
 
   if (state.loading && !state.data) { status.className = "msg"; status.textContent = "Cargando vuelos…"; list.innerHTML = ""; }
   else if (state.error) { status.className = "msg err"; status.textContent = state.error; }
-  else if (!state.airport && $("setup").classList.contains("hidden")) { status.className = "msg"; status.textContent = "Escribe el código IATA del aeropuerto (por ejemplo, SVQ)."; }
   else status.className = "msg hidden";
 
   if (!state.data) { $("summary").textContent = ""; if (!state.loading) list.innerHTML = ""; return; }
@@ -652,18 +665,7 @@ function showSetup(on) {
   render();
 }
 
-function setAirport(code) {
-  code = String(code || "").trim().toUpperCase();
-  $("airportInput").value = code;
-  if (code === state.airport) return;
-  state.airport = code; state.data = null; state.error = ""; state.offsetMin = null; state.loadedAt = null;
-  if (/^[A-Z]{3}$/.test(code)) { localStorage.setItem(AP_STORE, code); load(); } else render();
-}
-
 function init() {
-  $("airportList").innerHTML = Object.entries(AIRPORTS).map(([c, n]) => `<option value="${c}">${esc(n)}</option>`).join("");
-  $("airportInput").addEventListener("change", (e) => setAirport(e.target.value));
-  $("airportInput").addEventListener("keydown", (e) => { if (e.key === "Enter") setAirport(e.target.value); });
   $("refresh").addEventListener("click", load);
   // Recordar qué tarjetas están desplegadas («toggle» no sube por el árbol: se escucha en captura).
   $("list").addEventListener("toggle", (e) => {
@@ -684,9 +686,8 @@ function init() {
   $("keyInput").addEventListener("keydown", (e) => { if (e.key === "Enter") $("keySave").click(); });
   setInterval(render, 30000); // el reloj y los estados avanzan sin volver a pedir datos
 
-  const saved = localStorage.getItem(AP_STORE) || "";
-  if (!localStorage.getItem(KEY_STORE)) { state.airport = saved; $("airportInput").value = saved; showSetup(true); }
-  else setAirport(saved);
+  // La app es solo para Sevilla.
+  if (!localStorage.getItem(KEY_STORE)) showSetup(true); else load();
   render();
 }
 
