@@ -108,7 +108,9 @@
   .times .e { font-size: 13px; font-weight: 600; color: var(--sky); } /* real o estimada, debajo de la programada */
   .times .e.late { color: var(--red); }
   .times .e.early { color: #86efac; }
-  .times .fr24 { color: var(--sky); font-weight: 600; text-decoration: none; margin-left: 4px; white-space: nowrap; } /* enlace a Flightradar24 */
+  .times .fr24 { display: inline-flex; align-items: center; align-self: flex-start; margin-top: 8px; padding: 6px 12px; border-radius: 999px; /* botón «Ver en el mapa» */
+    background: color-mix(in srgb, var(--violet) 18%, transparent); border: 1px solid var(--violet); color: #fff;
+    font-weight: 600; font-size: 13px; text-decoration: none; white-space: nowrap; }
   .times .fr24:active { opacity: .6; }
   .times .late { color: var(--red); }
   .bar { flex: 1; height: 6px; border-radius: 999px; background: var(--line); overflow: hidden; }
@@ -221,7 +223,7 @@
   <div class="wrap">
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
-    <span id="appVersion">v1.39 &middot; 14/12/2026 19:07</span>
+    <span id="appVersion">v1.40 &middot; 14/12/2026 19:11</span>
   </div>
 </footer>
 <script>
@@ -799,15 +801,11 @@ function cardHtml(turn, c, now) {
     // Enlace al MAPA de Flightradar24 con el vuelo de llegada (v1.34): desde la v1.36, solo mientras está
     // VOLANDO (tarjeta morada) y FR24 ya tiene el vuelo
     // (despegado o recién aterrizado); antes no hay nada que ver en el mapa.
-    // v1.39 (PRUEBA): «Safari» pasa por el Worker (/mapa) para que el iPhone no salte a la app de FR24 (que no
-    // centra el avión); «ADSBx» abre el mismo avión en el mapa web de ADS-B Exchange (por matrícula).
-    const fr = (href, txt, tip) => ` <a class="fr24" href="${href}" target="_blank" rel="noopener" title="${tip}">${txt}</a>`;
+    // Botón «Mapa» (v1.40): abre el vuelo en directo en Flightradar24; solo mientras está volando.
     const link = isArr && x.fr24Live && c.chip === "air"
-      ? fr("https://www.flightradar24.com/" + esc(x.fr24Live), "Mapa ↗", "Ver el vuelo en el mapa de Flightradar24") +
-        fr(WORKER + "/mapa?v=" + encodeURIComponent(x.fr24Live), "Safari", "Prueba: FR24 en el navegador") +
-        (x.reg ? fr("https://globe.adsbexchange.com/?reg=" + encodeURIComponent(x.reg), "ADSBx", "Prueba: mapa de ADS-B Exchange") : "")
+      ? `<a class="fr24" href="https://www.flightradar24.com/${esc(x.fr24Live)}" target="_blank" rel="noopener" title="Ver el vuelo en el mapa de Flightradar24">Ver en el mapa ↗</a>`
       : "";
-    if (!x.sched) return `<span class="h">${esc(x.hm)}</span><span class="n">${esc(x.no)} ${verb}${link}</span>`;
+    if (!x.sched) return `<span class="h">${esc(x.hm)}</span><span class="n">${esc(x.no)} ${verb}</span>${link}`;
     const real = isArr ? hasLanded(x, now) : hasLeft(x, now);
     const diff = Math.round((x.t - x.sched.ms) / 60000);
     let est = "";
@@ -818,7 +816,7 @@ function cardHtml(turn, c, now) {
       const tone = diff >= 5 ? " late" : diff <= -5 ? " early" : "";
       est = `<span class="e${tone}">${real ? "Real" : "Est."} ${esc(x.hm)}${diff ? ` · ${diff > 0 ? "+" : "−"}${Math.abs(diff)}` : ""}</span>`;
     }
-    return `<span class="h">${esc(clockText(x.sched.ms))}</span>${est}<span class="n">${esc(x.no)} ${verb}${link}</span>`;
+    return `<span class="h">${esc(clockText(x.sched.ms))}</span>${est}<span class="n">${esc(x.no)} ${verb}</span>${link}`;
   };
   const airlines = [a, d].filter(Boolean).filter((x, i, arr) => arr.findIndex((y) => y.alCode === x.alCode) === i);
   const airlineHtml = airlines.map((x) =>
