@@ -304,7 +304,7 @@
   <div class="wrap">
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
-    <span id="appVersion">v1.64 &middot; 15/12/2026 01:41</span>
+    <span id="appVersion">v1.65 &middot; 15/12/2026 01:43</span>
   </div>
 </footer>
 <div id="gridModal" class="modal hidden"></div>
@@ -841,11 +841,13 @@ function forecastOf(no) {
   if (row) return row.in ? { arrNo: row.in, grid: true } : null;
   return state.forecast[no];
 }
-// v1.64: ¿el avión de la previsión llegó a Sevilla el día anterior al de la salida (durmió aquí)?
+// v1.64: ¿el avión de la previsión llegó a Sevilla el día anterior al de la salida (durmió aquí)? El día de
+// operación empieza a las 03:00 (v1.65): una llegada a las 00:30 también es de la noche anterior.
 const madridDate = (ms) => new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Madrid" }).format(new Date(ms));
 function sleepsHere(f) {
   const l = Date.parse(f.landed || ""), t = Date.parse(f.takeoff || "");
-  return !!(f.arrNo && l && t && madridDate(l) < madridDate(t));
+  const H3 = 3 * 3600e3;
+  return !!(f.arrNo && l && t && madridDate(l - H3) < madridDate(t - H3));
 }
 // La llegada de la noche anterior en la lista de hoy (solo en «Mañana»: la de hoy queda guardada al cambiar).
 function nightArrival(f) {
