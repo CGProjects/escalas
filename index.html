@@ -304,7 +304,7 @@
   <div class="wrap">
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
-    <span id="appVersion">v1.67 &middot; 15/12/2026 02:54</span>
+    <span id="appVersion">v1.68 &middot; 15/12/2026 14:18</span>
   </div>
 </footer>
 <div id="gridModal" class="modal hidden"></div>
@@ -991,8 +991,9 @@ function cardHtml(turn, c, now) {
   // Desplegable solo si hay algo que no esté ya en la tarjeta.
   const more = detailsHtml(turn);
   const body = `
-      <div class="airline">${turn.grid && turn.grid.group ? `<button type="button" class="gbadge${state.group === turn.grid.group ? " on" : ""}" data-fgroup="${esc(turn.grid.group)}" aria-label="Filtrar grupo ${esc(turn.grid.group)}">${esc(turn.grid.group)}</button>` : ""}${airlineHtml}</div>
+      ${turn.grid && turn.grid.group ? `<div class="airline"><button type="button" class="gbadge${state.group === turn.grid.group ? " on" : ""}" data-fgroup="${esc(turn.grid.group)}" aria-label="Filtrar grupo ${esc(turn.grid.group)}">${esc(turn.grid.group)}</button></div>` : ""}
       <div class="head"><h3 class="route">${esc(route)}</h3><span class="chip ${c.chip}">${esc(c.label)}</span></div>
+      <div class="airline">${airlineHtml}</div>
       <div class="reg">${PLANE}<span>${reg ? `Matrícula <strong>${esc(reg)}</strong>${((a && a.reg) ? a : d).regFrom === "deducida" ? ` <span class="ded">(deducida)</span>` : ""}` : "Matrícula sin asignar"}${model ? " · " + esc(model) : ""}</span></div>
       ${turn.grid ? gridHtml(turn) : ""}
       ${turn.forecast ? `<div class="guess">${turn.forecast.grid ? `Parrilla · el avión del ${esc(turn.forecast.arrNo)} hace esta salida` : `Previsión · el ${esc(dayLabel(turn.forecast.date))} el avión del ${esc(turn.forecast.arrNo)} hizo esta salida`}</div>` : ""}
