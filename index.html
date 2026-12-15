@@ -45,6 +45,16 @@
   .gt input { width: 100%; min-width: 78px; height: 38px; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 0 8px; font-size: 16px; text-transform: uppercase; }
   .gt input.warn { border-color: var(--amber); }
   .gt input.warn::placeholder { color: var(--amber); }
+  .gt input.fix { border-color: #38bdf8; }
+  /* Esquinas de la tabla (v1.63) */
+  .crop { position: relative; margin: 10px auto; touch-action: none; user-select: none; -webkit-user-select: none; }
+  .crop img { display: block; width: 100%; height: 100%; pointer-events: none; }
+  .crop svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .crop polygon { fill: rgba(56, 189, 248, .12); stroke: #38bdf8; stroke-width: 2; }
+  .crop line { stroke: var(--amber); stroke-width: 5; }
+  .crop .h { position: absolute; width: 28px; height: 28px; margin: -14px 0 0 -14px; border-radius: 50%; border: 3px solid #fff; background: rgba(56, 189, 248, .45); box-shadow: 0 0 0 1px rgba(0, 0, 0, .6); pointer-events: none; }
+  .crop .loupe { position: absolute; top: 6px; left: 6px; width: 120px; height: 120px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 2px 10px rgba(0, 0, 0, .6); pointer-events: none; }
+  .crop .loupe.right { left: auto; right: 6px; }
   .gt input.bad { border-color: var(--red); background: #2a1416; }
   .gt small { display: block; font-size: 11px; color: var(--muted); padding: 2px 2px 0; white-space: nowrap; }
   .gt .x { width: 38px; height: 38px; border: 0; background: none; color: var(--muted); font-size: 16px; }
@@ -294,7 +304,7 @@
   <div class="wrap">
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
-    <span id="appVersion">v1.62 &middot; 15/12/2026 00:36</span>
+    <span id="appVersion">v1.63 &middot; 15/12/2026 01:18</span>
   </div>
 </footer>
 <div id="gridModal" class="modal hidden"></div>
@@ -1300,11 +1310,12 @@ function loadImage(file) {
   });
 }
 
-// Foto en gris (el OCR lee mejor), como mucho 2600 px de lado.
+// Foto en gris (el OCR lee mejor), como mucho 2600 px de lado. img: la foto o un lienzo (la tabla enderezada).
 function grayCanvas(img) {
-  const k = Math.min(1, 2600 / Math.max(img.naturalWidth, img.naturalHeight));
+  const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+  const k = Math.min(1, 2600 / Math.max(iw, ih));
   const c = document.createElement("canvas");
-  c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+  c.width = Math.round(iw * k); c.height = Math.round(ih * k);
   const g = c.getContext("2d");
   g.drawImage(img, 0, 0, c.width, c.height);
   const im = g.getImageData(0, 0, c.width, c.height), p = im.data;
@@ -1320,15 +1331,182 @@ function ocrWords(data) {
   return out;
 }
 
+// --- Esquinas de la tabla (v1.63) ---
+// Se marcan las 4 esquinas de la tabla en la foto y se endereza (perspectiva) y recorta antes de leerla:
+// las filas quedan rectas y la letra más grande, y el lector se equivoca mucho menos.
+// Orden: arriba a la izquierda y en el sentido del reloj, tal como se ven. rot (0–3) cambia cuál es el borde
+// de arriba, para fotos hechas de lado.
+function orderCorners(p, rot) {
+  const cx = (p[0].x + p[1].x + p[2].x + p[3].x) / 4, cy = (p[0].y + p[1].y + p[2].y + p[3].y) / 4;
+  const s = p.slice().sort((a, b) => Math.atan2(a.y - cy, a.x - cx) - Math.atan2(b.y - cy, b.x - cx));
+  let i0 = 0;
+  s.forEach((q, i) => { if (q.x + q.y < s[i0].x + s[i0].y) i0 = i; });
+  return [0, 1, 2, 3].map((k) => s[(i0 + k + rot) % 4]);
+}
+
+// Matriz (8 números) que lleva cada punto de dst a su pareja de src.
+function homography(src, dst) {
+  const A = [], b = [];
+  for (let i = 0; i < 4; i++) {
+    const { x, y } = dst[i], u = src[i].x, v = src[i].y;
+    A.push([x, y, 1, 0, 0, 0, -u * x, -u * y]); b.push(u);
+    A.push([0, 0, 0, x, y, 1, -v * x, -v * y]); b.push(v);
+  }
+  for (let c = 0; c < 8; c++) {
+    let m = c;
+    for (let r = c + 1; r < 8; r++) if (Math.abs(A[r][c]) > Math.abs(A[m][c])) m = r;
+    [A[c], A[m]] = [A[m], A[c]]; [b[c], b[m]] = [b[m], b[c]];
+    for (let r = 0; r < 8; r++) if (r !== c) {
+      const f = A[r][c] / A[c][c];
+      for (let k = c; k < 8; k++) A[r][k] -= f * A[c][k];
+      b[r] -= f * b[c];
+    }
+  }
+  return b.map((v, i) => v / A[i][i]);
+}
+
+// La foto enderezada, en gris y del mismo tamaño (como mucho 2600 px de lado): la tabla queda como un rectángulo
+// recto en el mismo sitio y a la misma escala, con el resto del papel alrededor. Recortada solo a la tabla, o a
+// otra escala, el lector lee mucho peor (probado). q: las 4 esquinas (px de la foto), ya ordenadas.
+function warpTable(img, q) {
+  const iw = img.naturalWidth, ih = img.naturalHeight, k = Math.min(1, 2600 / Math.max(iw, ih));
+  const sw = Math.round(iw * k), sh = Math.round(ih * k);
+  const sc = document.createElement("canvas"); sc.width = sw; sc.height = sh;
+  const sg = sc.getContext("2d"); sg.drawImage(img, 0, 0, sw, sh);
+  const sd = sg.getImageData(0, 0, sw, sh).data, gray = new Float32Array(sw * sh);
+  for (let i = 0, j = 0; j < gray.length; i += 4, j++) gray[j] = (sd[i] * 299 + sd[i + 1] * 587 + sd[i + 2] * 114) / 1000;
+  const p = q.map((c) => ({ x: c.x * k, y: c.y * k })), len = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const tw = (len(p[0], p[1]) + len(p[3], p[2])) / 2, th = (len(p[0], p[3]) + len(p[1], p[2])) / 2;
+  const cx = (p[0].x + p[1].x + p[2].x + p[3].x) / 4, cy = (p[0].y + p[1].y + p[2].y + p[3].y) / 4;
+  // La foto entera, o más grande si la tabla enderezada no cabe (foto de lado).
+  const side = Math.abs(p[1].y - p[0].y) > Math.abs(p[1].x - p[0].x); // borde de arriba en vertical: foto de lado
+  const [bw, bh] = side ? [sh, sw] : [sw, sh];
+  const W = Math.max(bw, Math.ceil(tw) + 40), H = Math.max(bh, Math.ceil(th) + 40);
+  const dx = side ? 0 : cx - sw / 2, dy = side ? 0 : cy - sh / 2; // de lado, la tabla va al centro
+  const x0 = Math.min(Math.max(20, (W - tw) / 2 + dx), W - tw - 20), y0 = Math.min(Math.max(20, (H - th) / 2 + dy), H - th - 20);
+  const h = homography(p, [{ x: x0, y: y0 }, { x: x0 + tw, y: y0 }, { x: x0 + tw, y: y0 + th }, { x: x0, y: y0 + th }]);
+  const out = document.createElement("canvas"); out.width = W; out.height = H;
+  const og = out.getContext("2d"), od = og.createImageData(W, H), o = od.data;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = (y * W + x) * 4;
+    let g = 255;
+    { // (con lo de fuera de la tabla en blanco, el lector lee mucho peor: probado)
+      const X = x + 0.5, Y = y + 0.5, d = h[6] * X + h[7] * Y + 1;
+      const u = (h[0] * X + h[1] * Y + h[2]) / d - 0.5, v = (h[3] * X + h[4] * Y + h[5]) / d - 0.5;
+      const ux = Math.floor(u), vy = Math.floor(v);
+      if (ux >= 0 && vy >= 0 && ux < sw - 1 && vy < sh - 1) {
+        const fx = u - ux, fy = v - vy, j = vy * sw + ux;
+        g = (gray[j] * (1 - fx) + gray[j + 1] * fx) * (1 - fy) + (gray[j + sw] * (1 - fx) + gray[j + sw + 1] * fx) * fy;
+      }
+    }
+    o[i] = o[i + 1] = o[i + 2] = g; o[i + 3] = 255;
+  }
+  og.putImageData(od, 0, 0);
+  out.table = { x: x0, y: y0, w: tw, h: th };
+  return out;
+}
+
+// Borra las rayas de la tabla (ya enderezada, así que son horizontales y verticales): tramos oscuros mucho más
+// largos que una letra. Con las rayas, el lector junta casillas o no ve las filas.
+function removeLines(c) {
+  const t = c.table, W = c.width, H = c.height, g = c.getContext("2d"), im = g.getImageData(0, 0, W, H), p = im.data;
+  const L = Math.max(0, Math.floor(t.x - 10)), R = Math.min(W, Math.ceil(t.x + t.w + 10)), T = Math.max(0, Math.floor(t.y - 10)), B = Math.min(H, Math.ceil(t.y + t.h + 10));
+  // Nivel del papel: lo más claro de la tabla (percentil 90).
+  const hist = new Array(256).fill(0); let n = 0;
+  for (let y = T; y < B; y += 3) for (let x = L; x < R; x += 3) { hist[p[(y * W + x) * 4]]++; n++; }
+  let acc = 0, paper = 255;
+  for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= n * 0.9) { paper = v; break; } }
+  const dark = (x, y) => p[(y * W + x) * 4] < paper * 0.72;
+  const kill = new Uint8Array(W * H);
+  const minH = t.w * 0.08, minV = t.h * 0.08;
+  for (let y = T; y < B; y++) { let s = -1; for (let x = L; x <= R; x++) { const d = x < R && dark(x, y); if (d && s < 0) s = x; if (!d && s >= 0) { if (x - s > minH) for (let k = s; k < x; k++) kill[y * W + k] = 1; s = -1; } } }
+  for (let x = L; x < R; x++) { let s = -1; for (let y = T; y <= B; y++) { const d = y < B && dark(x, y); if (d && s < 0) s = y; if (!d && s >= 0) { if (y - s > minV) for (let k = s; k < y; k++) kill[k * W + x] = 1; s = -1; } } }
+  // Un píxel más a cada lado (el borde gris de la raya).
+  for (let y = T + 1; y < B - 1; y++) for (let x = L + 1; x < R - 1; x++) {
+    const j = y * W + x;
+    if (kill[j] === 1) for (const q of [j - 1, j + 1, j - W, j + W]) if (!kill[q]) kill[q] = 2;
+  }
+  for (let j = 0; j < kill.length; j++) if (kill[j]) { const i = j * 4; p[i] = p[i + 1] = p[i + 2] = paper; }
+  g.putImageData(im, 0, 0);
+  return c;
+}
+
+// Pantalla para marcar las esquinas. Se arrastra el punto más cercano al dedo; una lupa enseña dónde queda.
+// Devuelve { q } (esquinas ordenadas), { whole: true } (leer la foto entera, como antes) o null (cancelar).
+function pickCorners(img) {
+  return new Promise((done) => {
+    const m = $("gridModal"), W = img.naturalWidth, H = img.naturalHeight;
+    const pts = [[0.06, 0.06], [0.94, 0.06], [0.94, 0.94], [0.06, 0.94]].map(([a, b]) => ({ x: a * W, y: b * H }));
+    let rot = 0, drag = -1;
+    m.oninput = m.onchange = null;
+    m.innerHTML = `<div class="sheet"><h2>Marca la tabla</h2>
+      <p class="hint">Arrastra los 4 puntos a las esquinas de la tabla, con la fila de títulos dentro. La línea ámbar es el borde de arriba: si la foto está de lado, pulsa «Girar».</p>
+      <div class="crop" id="crop"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">
+        <polygon vector-effect="non-scaling-stroke"></polygon><line vector-effect="non-scaling-stroke"></line></svg>
+        ${pts.map((_, i) => `<span class="h" data-h="${i}"></span>`).join("")}<canvas class="loupe hidden" width="120" height="120"></canvas></div>
+      <div class="save"><button type="button" class="btn" data-rot>Girar ↻</button><button type="button" class="btn" data-whole>Foto entera</button>
+        <span class="grow"></span><button type="button" class="btn" data-close>Cancelar</button><button type="button" class="btn primary" data-ok>Leer</button></div></div>`;
+    const crop = $("crop"), loupe = crop.querySelector(".loupe");
+    img.alt = "Foto de la parrilla"; img.draggable = false;
+    crop.prepend(img);
+    const size = () => {
+      const sh = crop.parentNode, cs = getComputedStyle(sh);
+      const room = sh.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+      const k = Math.min(room / W, (window.innerHeight * 0.6) / H);
+      crop.style.width = `${Math.round(W * k)}px`; crop.style.height = `${Math.round(H * k)}px`;
+    };
+    const draw = () => {
+      pts.forEach((p, i) => { const h = crop.querySelector(`[data-h="${i}"]`); h.style.left = `${(p.x / W) * 100}%`; h.style.top = `${(p.y / H) * 100}%`; });
+      const o = orderCorners(pts, 0), t = orderCorners(pts, rot);
+      crop.querySelector("polygon").setAttribute("points", o.map((p) => `${p.x},${p.y}`).join(" "));
+      const l = crop.querySelector("line");
+      l.setAttribute("x1", t[0].x); l.setAttribute("y1", t[0].y); l.setAttribute("x2", t[1].x); l.setAttribute("y2", t[1].y);
+    };
+    const at = (e) => { const r = crop.getBoundingClientRect(); return { x: ((e.clientX - r.left) / r.width) * W, y: ((e.clientY - r.top) / r.height) * H, r }; };
+    const zoom = (p, r) => {
+      const s = r.width / W, half = 60 / (s * 3), g = loupe.getContext("2d");
+      g.fillStyle = "#000"; g.fillRect(0, 0, 120, 120);
+      g.drawImage(img, p.x - half, p.y - half, 2 * half, 2 * half, 0, 0, 120, 120);
+      g.strokeStyle = "#38bdf8"; g.lineWidth = 1.5; g.beginPath(); g.moveTo(60, 48); g.lineTo(60, 72); g.moveTo(48, 60); g.lineTo(72, 60); g.stroke();
+      loupe.classList.toggle("right", p.x < W / 2); loupe.classList.remove("hidden");
+    };
+    const move = (e) => {
+      const a = at(e);
+      pts[drag] = { x: Math.min(W, Math.max(0, a.x)), y: Math.min(H, Math.max(0, a.y)) };
+      draw(); zoom(pts[drag], a.r);
+    };
+    crop.onpointerdown = (e) => {
+      const a = at(e);
+      drag = 0; // se coge el punto que está bajo el dedo (o cerca)
+      pts.forEach((p, i) => { if (Math.hypot(p.x - a.x, p.y - a.y) < Math.hypot(pts[drag].x - a.x, pts[drag].y - a.y)) drag = i; });
+      if (Math.hypot(pts[drag].x - a.x, pts[drag].y - a.y) * (a.r.width / W) > 44) { drag = -1; return; }
+      e.preventDefault(); crop.setPointerCapture(e.pointerId); move(e);
+    };
+    crop.onpointermove = (e) => { if (drag >= 0) move(e); };
+    crop.onpointerup = crop.onpointercancel = () => { drag = -1; loupe.classList.add("hidden"); };
+    const onResize = () => size();
+    window.addEventListener("resize", onResize);
+    const finish = (v) => { window.removeEventListener("resize", onResize); done(v); };
+    m.onclick = (e) => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      if (b.hasAttribute("data-rot")) { rot = (rot + 1) % 4; draw(); }
+      else if (b.hasAttribute("data-whole")) finish({ whole: true });
+      else if (b.hasAttribute("data-close")) finish(null);
+      else if (b.hasAttribute("data-ok")) finish({ q: orderCorners(pts, rot) });
+    };
+    size(); draw();
+  });
+}
+
 // Dos pasadas: la foto entera para localizar la tabla (palabras FRnnnn y matrículas) y luego solo la tabla.
-async function readGridPhoto(file, onStep) {
+async function readGridPhoto(img, onStep) {
   onStep("Cargando el lector de texto…");
   const T = await loadTesseract();
-  const img = await loadImage(file);
   const c = grayCanvas(img);
   let pass = 1;
   const worker = await T.createWorker("eng", 1, {
-    logger: (m) => { if (m.status === "recognizing text") onStep(`Leyendo la parrilla (${pass}/2)… ${Math.round(m.progress * 100)} %`); }
+    logger: (m) => { if (m.status === "recognizing text" && pass < 3) onStep(`Leyendo la parrilla (${pass}/3)… ${Math.round(m.progress * 100)} %`); }
   });
   try {
     await worker.setParameters({ tessedit_pageseg_mode: "11" });
@@ -1506,6 +1684,59 @@ function editDist(a, b) {
   return d[a.length][b.length];
 }
 
+// Distancia entre lo leído y un valor de verdad, contando menos los caracteres que el lector confunde (8/3/6/0/9,
+// 1/7, 5/6…) y un poco menos una cifra que falta o sobra.
+const OCR_SIM = new Set(["08", "38", "68", "09", "06", "56", "59", "69", "89", "17", "27", "14", "35", "13",
+  "DO", "OQ", "DQ", "IJ", "IL", "IT", "CG", "EF", "MN", "HN", "KX", "PR", "BE", "BR", "UV", "VY", "HK", "CO"]);
+function ocrDist(a, b) {
+  const sub = (x, y) => (x === y ? 0 : OCR_SIM.has(x < y ? x + y : y + x) ? 0.4 : 1);
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i * 0.8, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j * 0.8;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++)
+    d[i][j] = Math.min(d[i - 1][j] + 0.8, d[i][j - 1] + 0.8, d[i - 1][j - 1] + sub(a[i - 1], b[j - 1]));
+  return d[a.length][b.length];
+}
+
+// v1.63: corrige lo leído con lo que ya sabe la app. Un vuelo que no existe ese día se cambia por el más parecido
+// que aún no está en otra fila, si no hay duda; cuenta a favor que cuadre con el otro vuelo de la fila (ida y
+// vuelta) o con la matrícula. La matrícula se cambia por la que Flightradar24 ve en esos vuelos si se parece
+// (o se pone, si no se leyó); si no, por la matrícula del día más parecida. En r.fixed, lo cambiado (se marca
+// en azul en la revisión). f: los vuelos del día (state.flights).
+function snapGrid(rows, f) {
+  const A = (f && f.arr) || [], D = (f && f.dep) || [];
+  const byNo = (L, no) => (no ? L.find((x) => x.no === no) : null);
+  const used = new Set(rows.flatMap((r) => [byNo(A, r.in) && r.in, byNo(D, r.out) && r.out]).filter(Boolean));
+  const fr24 = (x) => (x && x.reg && x.regFrom === "FR24" ? x.reg : "");
+  for (const r of rows) r.fixed = [];
+  const snapFlight = (r, k) => {
+    const L = k === "in" ? A : D, m = /^FR(\d+)$/.exec(r[k] || "");
+    if (!m || byNo(L, r[k])) return;
+    const other = k === "in" ? byNo(D, r.out) : byNo(A, r.in);
+    const c = L.filter((x) => !used.has(x.no) && /^FR\d+$/.test(x.no)).map((x) => {
+      let s = ocrDist(m[1], x.no.slice(2));
+      if (other && (k === "in" ? isReturnOf(x, other) : isReturnOf(other, x))) s -= 0.5;
+      if (r.reg && fr24(x) === r.reg) s -= 0.5;
+      return { x, s };
+    }).sort((p, q) => p.s - q.s);
+    if (c.length && c[0].s <= 1.2 && (c.length < 2 || c[1].s - c[0].s >= 0.5)) {
+      r[k] = c[0].x.no; used.add(r[k]); r.fixed.push(k);
+    }
+  };
+  for (let pass = 0; pass < 2; pass++) for (const r of rows) { snapFlight(r, "in"); snapFlight(r, "out"); }
+  const dayRegs = [...new Set(A.concat(D).map(fr24).filter(Boolean))];
+  for (const r of rows) {
+    const own = [...new Set([fr24(byNo(A, r.in)), fr24(byNo(D, r.out))].filter(Boolean))];
+    if (own.length === 1) {
+      if (!r.reg || (r.reg !== own[0] && ocrDist(r.reg, own[0]) <= 1.4)) { r.reg = own[0]; r.fixed.push("reg"); }
+      continue;
+    }
+    if (!r.reg || dayRegs.includes(r.reg)) continue;
+    const c = dayRegs.map((g) => ({ g, s: ocrDist(r.reg, g) })).sort((p, q) => p.s - q.s);
+    if (c.length && c[0].s <= 1 && (c.length < 2 || c[1].s - c[0].s >= 0.5)) { r.reg = c[0].g; r.fixed.push("reg"); }
+  }
+  return rows;
+}
+
 // --- Revisión antes de guardar ---
 // Tabla editable con lo leído. En rojo lo que no cuadra (vuelo que no existe hoy, matrícula rara). Las horas
 // son las de la API, para comparar con el papel. Guardar: la foto se SUMA a lo que hubiera (filas nuevas
@@ -1513,11 +1744,11 @@ function editDist(a, b) {
 function openGridReview(rows, replace, note) {
   const f = state.flights || { arr: [], dep: [] };
   const byNo = (list, no) => list.find((x) => x.no === no);
-  state.review = { rows: rows.map((r) => ({ ...r })), replace };
+  state.review = { rows: rows.map((r) => ({ ...r, fixed: [...(r.fixed || [])] })), replace };
   const m = $("gridModal");
   const draw = () => {
     const rs = state.review.rows;
-    const cell = (i, k, ph, bad) => `<input data-i="${i}" data-k="${k}" value="${esc(rs[i][k] || "")}" placeholder="${esc(ph)}" class="${bad || ""}" autocapitalize="characters" spellcheck="false">`;
+    const cell = (i, k, ph, bad) => `<input data-i="${i}" data-k="${k}" value="${esc(rs[i][k] || "")}" placeholder="${esc(ph)}" class="${bad || (rs[i].fixed.includes(k) ? "fix" : "")}" autocapitalize="characters" spellcheck="false">`;
     // Casilla vacía cuya pareja por nº de vuelo existe hoy y no está en ninguna fila: quizá el OCR no la leyó
     // (en ámbar, con el vuelo propuesto). En el papel puede estar vacía de verdad (cambio de avión, se queda).
     const listed = new Set(rs.flatMap((r) => [r.in, r.out]).filter(Boolean));
@@ -1543,7 +1774,7 @@ function openGridReview(rows, replace, note) {
     try { code = localStorage.getItem(GRID_CODE_STORE) || ""; } catch (e) { /* sin almacenamiento */ }
     m.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="gridTitle">
       <h2 id="gridTitle">${replace ? "Editar la parrilla de hoy" : "Revisa la parrilla leída"}</h2>
-      <p class="hint">${esc(note || "")} Compara con el papel y corrige lo que haga falta. En rojo, lo que no cuadra con los vuelos de hoy; en ámbar, una casilla vacía que quizá no se ha leído (si en el papel está vacía, déjala así).</p>
+      <p class="hint">${esc(note || "")} Compara con el papel y corrige lo que haga falta. En azul, lo corregido con los vuelos y matrículas del día; en rojo, lo que no cuadra con los vuelos de hoy; en ámbar, una casilla vacía que quizá no se ha leído (si en el papel está vacía, déjala así).</p>
       <div class="scroll"><table class="gt"><thead><tr><th>Matrícula</th><th>Llegada</th><th>Salida</th><th>Stand salida</th><th>Grupo</th><th></th></tr></thead><tbody>${body}</tbody></table></div>
       <button type="button" class="btn" data-add>Añadir fila</button>
       <div class="save">
@@ -1557,14 +1788,18 @@ function openGridReview(rows, replace, note) {
   m.classList.remove("hidden");
   m.oninput = (e) => {
     const t = e.target;
-    if (t.dataset && t.dataset.k) state.review.rows[+t.dataset.i][t.dataset.k] = t.value.toUpperCase().replace(/\s+/g, "");
+    if (t.dataset && t.dataset.k) {
+      const r = state.review.rows[+t.dataset.i];
+      r[t.dataset.k] = t.value.toUpperCase().replace(/\s+/g, "");
+      r.fixed = r.fixed.filter((k) => k !== t.dataset.k); // ya lo ha puesto la persona
+    }
   };
   m.onchange = (e) => { if (e.target.dataset && e.target.dataset.k) draw(); }; // al salir de la casilla, se revisa en rojo
   m.onclick = async (e) => {
     const b = e.target.closest("button");
     if (!b) return;
     if (b.dataset.del !== undefined) { state.review.rows.splice(+b.dataset.del, 1); draw(); }
-    else if (b.hasAttribute("data-add")) { state.review.rows.push({ reg: "", in: "", out: "", stand: "", group: "" }); draw(); }
+    else if (b.hasAttribute("data-add")) { state.review.rows.push({ reg: "", in: "", out: "", stand: "", group: "", fixed: [] }); draw(); }
     else if (b.hasAttribute("data-close")) closeGridReview();
     else if (b.hasAttribute("data-save")) await saveGrid(b);
   };
@@ -1577,7 +1812,7 @@ async function saveGrid(btn) {
   if (!code) { msg.textContent = "Escribe el código."; return; }
   btn.disabled = true; msg.textContent = "Guardando…";
   try {
-    const rows = state.review.rows.filter((r) => r.in || r.out);
+    const rows = state.review.rows.filter((r) => r.in || r.out).map(({ reg, in: i, out, stand, group }) => ({ reg, in: i, out, stand, group }));
     const res = await fetch(`${WORKER}/parrilla?ap=${state.airport}${dayQ()}`, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ code, rows, replace: state.review.replace })
@@ -1596,14 +1831,24 @@ async function saveGrid(btn) {
 
 async function onGridPhoto(file) {
   const m = $("gridModal");
-  m.innerHTML = `<div class="sheet"><h2>Parrilla</h2><p id="gridStep" class="hint">Preparando…</p></div>`;
+  const busy = (s) => { m.onclick = null; m.innerHTML = `<div class="sheet"><h2>Parrilla</h2><p id="gridStep" class="hint">${esc(s)}</p></div>`; };
+  busy("Abriendo la foto…");
   m.classList.remove("hidden");
   try {
-    const words = await readGridPhoto(file, (s) => { const el = $("gridStep"); if (el) el.textContent = s; });
-    const f = state.flights || { arr: [], dep: [] };
-    const rows = parseGrid(words, { arr: f.arr.map((x) => x.no), dep: f.dep.map((x) => x.no) });
+    const img = await loadImage(file);
+    const pick = await pickCorners(img); // v1.63: se marcan las esquinas de la tabla
+    if (!pick) { closeGridReview(); return; }
+    busy(pick.q ? "Enderezando la tabla…" : "Preparando…");
+    await new Promise((ok) => setTimeout(ok, 30)); // que se vea el aviso
+    const src = pick.q ? removeLines(warpTable(img, pick.q)) : img;
+    const step = (s) => { const el = $("gridStep"); if (el) el.textContent = s; };
+    const f = state.flights || { arr: [], dep: [] }, known = { arr: f.arr.map((x) => x.no), dep: f.dep.map((x) => x.no) };
+    let rows = parseGrid(await readGridPhoto(src, step), known);
+    if (!rows.length && pick.q) rows = parseGrid(await readGridPhoto(img, step), known); // esquinas mal puestas: la foto entera
+    rows = snapGrid(rows, f);
     if (!rows.length) throw new Error("No se ha encontrado ninguna fila de la parrilla en la foto. Prueba con otra más recta y con más luz.");
-    openGridReview(rows, false, `Leídas ${rows.length} filas.`);
+    const nfix = rows.reduce((n, r) => n + r.fixed.length, 0);
+    openGridReview(rows, false, `Leídas ${rows.length} filas${nfix ? `; ${nfix} casilla${nfix > 1 ? "s" : ""} corregida${nfix > 1 ? "s" : ""} con los vuelos del día` : ""}.`);
   } catch (e) {
     m.innerHTML = `<div class="sheet"><h2>Parrilla</h2><p class="msg err">${esc(e.message)}</p><button type="button" class="btn primary" data-close>Cerrar</button></div>`;
     m.onclick = (ev) => { if (ev.target.closest("[data-close]")) closeGridReview(); };
