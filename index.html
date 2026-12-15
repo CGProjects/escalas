@@ -121,7 +121,10 @@
   .card.air { opacity: 1; border-color: var(--violet); } /* volando hacia aquí: morado */
   .card.done { opacity: .72; }
   .card .head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-  .route { margin: 0; font-family: "Barlow Condensed", "Barlow", sans-serif; font-weight: 700; font-size: 30px; letter-spacing: .02em; white-space: nowrap; }
+  .route { margin: 0; font-family: "Barlow Condensed", "Barlow", sans-serif; font-weight: 700; font-size: 30px; letter-spacing: .02em; white-space: nowrap; display: flex; align-items: flex-start; gap: 8px; }
+  .stop { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.1; }
+  .dash-sep { line-height: 1.1; }
+  .fno { font-family: "Barlow", sans-serif; font-size: 13.5px; font-weight: 600; letter-spacing: 0; color: var(--soft); line-height: 1.35; }
   .chip { flex: none; font-size: 13px; font-weight: 600; padding: 4px 10px; border-radius: 999px; border: 1px solid transparent; white-space: nowrap; }
   .chip.ground { background: var(--sky); color: var(--sky-ink); }
   .chip.board { background: var(--amber); color: var(--amber-ink); }
@@ -304,7 +307,7 @@
   <div class="wrap">
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
-    <span id="appVersion">v1.68 &middot; 15/12/2026 14:18</span>
+    <span id="appVersion">v1.69 &middot; 15/12/2026 14:37</span>
   </div>
 </footer>
 <div id="gridModal" class="modal hidden"></div>
@@ -951,7 +954,9 @@ function airlineColor(code) {
 
 function cardHtml(turn, c, now) {
   const { a, d } = turn;
-  const route = `${a ? a.other : "···"} – ${d ? d.other : "···"}`;
+  // v1.69: cada nº de vuelo, debajo de su aeropuerto.
+  const stop = (x) => `<span class="stop"><span>${esc(x ? x.other : "···")}</span>${x ? `<span class="fno">${esc(x.no)}</span>` : ""}</span>`;
+  const route = `${stop(a)}<span class="dash-sep">–</span>${stop(d)}`;
   const model = (a && a.model) || (d && d.model);
   const reg = (a && a.reg) || (d && d.reg);
   let prog = 0;
@@ -970,7 +975,7 @@ function cardHtml(turn, c, now) {
     const link = isArr && x.fr24Live && c.chip === "air"
       ? `<a class="fr24" href="https://www.flightradar24.com/${esc(x.fr24Live)}" target="_blank" rel="noopener" title="Ver el vuelo en el mapa de Flightradar24">Ver en el mapa ↗</a>`
       : "";
-    if (!x.sched) return `<span class="h">${esc(x.hm)}</span><span class="n">${esc(x.no)} ${verb}</span>${link}`;
+    if (!x.sched) return `<span class="h">${esc(x.hm)}</span><span class="n">${verb}</span>${link}`;
     const real = isArr ? hasLanded(x, now) : hasLeft(x, now);
     const diff = Math.round((x.t - x.sched.ms) / 60000);
     let est = "";
@@ -981,7 +986,7 @@ function cardHtml(turn, c, now) {
       const tone = diff >= 5 ? " late" : diff <= -5 ? " early" : "";
       est = `<span class="e${tone}">${real ? "Real" : "Est."} ${esc(x.hm)}${diff ? ` · ${diff > 0 ? "+" : "−"}${Math.abs(diff)}` : ""}</span>`;
     }
-    return `<span class="h">${esc(clockText(x.sched.ms))}</span>${est}<span class="n">${esc(x.no)} ${verb}</span>${link}`;
+    return `<span class="h">${esc(clockText(x.sched.ms))}</span>${est}<span class="n">${verb}</span>${link}`;
   };
   const airlines = [a, d].filter(Boolean).filter((x, i, arr) => arr.findIndex((y) => y.alCode === x.alCode) === i);
   const airlineHtml = airlines.map((x) =>
@@ -991,9 +996,8 @@ function cardHtml(turn, c, now) {
   // Desplegable solo si hay algo que no esté ya en la tarjeta.
   const more = detailsHtml(turn);
   const body = `
-      ${turn.grid && turn.grid.group ? `<div class="airline"><button type="button" class="gbadge${state.group === turn.grid.group ? " on" : ""}" data-fgroup="${esc(turn.grid.group)}" aria-label="Filtrar grupo ${esc(turn.grid.group)}">${esc(turn.grid.group)}</button></div>` : ""}
-      <div class="head"><h3 class="route">${esc(route)}</h3><span class="chip ${c.chip}">${esc(c.label)}</span></div>
-      <div class="airline">${airlineHtml}</div>
+      <div class="airline">${turn.grid && turn.grid.group ? `<button type="button" class="gbadge${state.group === turn.grid.group ? " on" : ""}" data-fgroup="${esc(turn.grid.group)}" aria-label="Filtrar grupo ${esc(turn.grid.group)}">${esc(turn.grid.group)}</button>` : ""}${airlineHtml}</div>
+      <div class="head"><h3 class="route">${route}</h3><span class="chip ${c.chip}">${esc(c.label)}</span></div>
       <div class="reg">${PLANE}<span>${reg ? `Matrícula <strong>${esc(reg)}</strong>${((a && a.reg) ? a : d).regFrom === "deducida" ? ` <span class="ded">(deducida)</span>` : ""}` : "Matrícula sin asignar"}${model ? " · " + esc(model) : ""}</span></div>
       ${turn.grid ? gridHtml(turn) : ""}
       ${turn.forecast ? `<div class="guess">${turn.forecast.grid ? `Parrilla · el avión del ${esc(turn.forecast.arrNo)} hace esta salida` : `Previsión · el ${esc(dayLabel(turn.forecast.date))} el avión del ${esc(turn.forecast.arrNo)} hizo esta salida`}</div>` : ""}
