@@ -304,7 +304,7 @@
   <div class="wrap">
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
-    <span id="appVersion">v1.66 &middot; 15/12/2026 02:50</span>
+    <span id="appVersion">v1.67 &middot; 15/12/2026 02:54</span>
   </div>
 </footer>
 <div id="gridModal" class="modal hidden"></div>
@@ -668,14 +668,14 @@ async function addRegsFromFR24(flights, onStep) {
   }
 
   const ok = (x) => /^[A-Z0-9]{2}\d+$/.test(x.no) && !CANCELLED.includes(x.status);
-  // 0) Previsión por días anteriores para las salidas sueltas (también las ya salidas: si no, al recargar se separan).
-  //    Una vez por vuelo y día. v1.64: también las de primera hora (antes de la primera llegada): su avión
-  //    duerme en Sevilla y la previsión dice en qué vuelo llega la noche anterior.
+  // 0) Previsión por días anteriores para las salidas sueltas (también las ya salidas: si no, al recargar se separan) que puede hacer un
+  //    avión que llega hoy (después de la primera llegada del día). Una vez por vuelo y día.
+  const firstArr = Math.min(...flights.arr.map((x) => x.t));
   // En «Modo parrilla» (v1.49) no se pide para las salidas que trae la parrilla de hoy: ahorra consultas.
   const looseTurns = buildTurns(flights).turns;
   const fc = state.forecast;
   const loose = looseTurns.filter((t) => !t.a && t.d && ok(t.d) && !t.d.reg && !gridRowOf(t.d, "out") &&
-    !(t.d.no in state.forecast)).map((t) => t.d.no);
+    t.d.t0 > firstArr + MIN_TURN && !(t.d.no in state.forecast)).map((t) => t.d.no);
   for (let i = 0; i < loose.length; i += 15) {
     const part = loose.slice(i, i + 15);
     const res = await fetch(`${WORKER}/prevision?flights=${part.join(",")}${dayQ()}`);
@@ -841,19 +841,6 @@ function forecastOf(no) {
   if (row) return row.in ? { arrNo: row.in, grid: true } : null;
   return state.forecast[no];
 }
-// v1.64: ¿el avión de la previsión llegó a Sevilla el día anterior al de la salida (durmió aquí)? El día de
-// operación empieza a las 03:00 (v1.65): una llegada a las 00:30 también es de la noche anterior.
-const madridDate = (ms) => new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Madrid" }).format(new Date(ms));
-function sleepsHere(f) {
-  const l = Date.parse(f.landed || ""), t = Date.parse(f.takeoff || "");
-  const H3 = 3 * 3600e3;
-  return !!(f.arrNo && l && t && madridDate(l - H3) < madridDate(t - H3));
-}
-// La llegada de la noche anterior en la lista de hoy (solo en «Mañana»: la de hoy queda guardada al cambiar).
-function nightArrival(f) {
-  const p = state.prevFlights, L = state.day === "manana" && p && Date.now() - p.at < 6 * 3600e3 ? p.arr : [];
-  return L.filter((x) => x.no === f.arrNo).sort((p, q) => q.t - p.t)[0] || null;
-}
 function pairByForecast(turns, now) {
   const taken = new Set();
   for (const td of turns) {
@@ -864,7 +851,6 @@ function pairByForecast(turns, now) {
     const ta = turns.find((t) => t.a && !t.d && !t.left && !taken.has(t) && t.a.no === f.arrNo && !CANCELLED.includes(t.a.status) &&
       canFly(t.a, d, now) && d.t - t.a.t >= MIN_TURN && !(t.a.reg && d.reg && t.a.reg !== d.reg));
     if (ta) { taken.add(td); ta.d = d; ta.forecast = f; }
-    else if (!f.grid && sleepsHere(f)) td.night = f; // v1.64: su avión llega la noche anterior
   }
   return turns.filter((t) => !taken.has(t));
 }
@@ -945,13 +931,6 @@ function classify(turn, now) {
 }
 
 // «2026-12-07» → «lun 07/12»
-// v1.64: salida cuyo avión duerme en Sevilla. En «Mañana», con la llegada de esta noche (y su matrícula de FR24).
-function nightHtml(f) {
-  const a = nightArrival(f);
-  if (a) return `<div class="guess">Previsión · duerme en Sevilla: el avión del ${esc(f.arrNo)} de esta noche (${esc(a.other)} ${esc(a.sched ? clockText(a.sched.ms) : a.hm)}${a.reg && a.regFrom === "FR24" ? ` · <strong>${esc(a.reg)}</strong>` : ""}) hace esta salida</div>`;
-  return `<div class="guess">Previsión · el ${esc(dayLabel(f.date))} la hizo el avión que llegó la noche anterior en el ${esc(f.arrNo)}</div>`;
-}
-
 function dayLabel(date) {
   const [y, m, d] = date.split("-").map(Number);
   return `${["dom", "lun", "mar", "mié", "jue", "vie", "sáb"][new Date(Date.UTC(y, m - 1, d)).getUTCDay()]} ${pad(d)}/${pad(m)}`;
@@ -1017,7 +996,6 @@ function cardHtml(turn, c, now) {
       <div class="reg">${PLANE}<span>${reg ? `Matrícula <strong>${esc(reg)}</strong>${((a && a.reg) ? a : d).regFrom === "deducida" ? ` <span class="ded">(deducida)</span>` : ""}` : "Matrícula sin asignar"}${model ? " · " + esc(model) : ""}</span></div>
       ${turn.grid ? gridHtml(turn) : ""}
       ${turn.forecast ? `<div class="guess">${turn.forecast.grid ? `Parrilla · el avión del ${esc(turn.forecast.arrNo)} hace esta salida` : `Previsión · el ${esc(dayLabel(turn.forecast.date))} el avión del ${esc(turn.forecast.arrNo)} hizo esta salida`}</div>` : ""}
-      ${turn.night ? nightHtml(turn.night) : ""}
       ${turn.swap ? `<div class="guess swap">Cambio de avión · estaba previsto ${esc(turn.swap.no)} a ${esc(turn.swap.other)}</div>` : ""}
       ${turn.lost ? `<div class="guess swap">Cambio de avión · ${esc(turn.lost.no)} a ${esc(turn.lost.other)} ${hasLeft(turn.lost, now) ? "salió" : "sale"} con otro avión${turn.lost.reg && turn.lost.regFrom !== "deducida" ? ` (${esc(turn.lost.reg)})` : ""}</div>` : ""}
       <div class="times">
@@ -1903,8 +1881,6 @@ function gridBarKey() { const g = state.grid; return state.day + (g ? `${(g.rows
 // Hoy / Mañana (v1.52). Al cambiar se vacía todo y se vuelve a cargar.
 function setDay(day) {
   if (day === state.day || (day === "manana" && !nextOpen())) return;
-  // v1.64: la lista de hoy (con sus matrículas) sirve en «Mañana» para los aviones que duermen aquí.
-  if (state.day === "hoy" && state.flights) state.prevFlights = { at: Date.now(), arr: state.flights.arr };
   state.day = day; state.data = null; state.flights = null; state.grid = null; state.open = new Set();
   load();
 }
