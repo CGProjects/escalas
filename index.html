@@ -315,7 +315,7 @@
   <div class="wrap">
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
-    <span id="appVersion">v1.70 &middot; 17/12/2026 19:10</span>
+    <span id="appVersion">v1.71 &middot; 17/12/2026 19:21</span>
   </div>
 </footer>
 <div id="gridModal" class="modal hidden"></div>
@@ -1126,13 +1126,13 @@ function render() {
   const gKey = groups.join("|") + "#" + g;
   if (gs.dataset.v !== gKey) {
     gs.dataset.v = gKey;
-    gs.innerHTML = ["", ...groups].map((x) => `<button type="button" data-group="${esc(x)}" aria-pressed="${x === g}">${x ? "Grupo " + esc(x) : "Todos"}</button>`).join("");
+    gs.innerHTML = ["", ...groups].map((x) => `<button type="button" data-group="${esc(x)}" aria-pressed="${x === g}"${x ? ` aria-label="Grupo ${esc(x)}"` : ""}>${x ? esc(x) : "Todos"}</button>`).join("");
   }
   gs.classList.toggle("hidden", !groups.length || !state.groupsOpen);
   const gb = $("groupBtn");
   gb.classList.toggle("hidden", !groups.length);
   gb.classList.toggle("on", !!g);
-  gb.textContent = g ? `Grupo ${g} ▾` : "Grupo ▾";
+  gb.textContent = g ? `${g} ▾` : "Grupo ▾"; // v1.71: elegido, solo «T1»
   gb.setAttribute("aria-expanded", String(!!state.groupsOpen));
   $("fsearch").classList.toggle("active", !!q);
   const all = shown.filter((x) => (!q || turnText(x.t).includes(q)) && (!g || (x.t.grid && x.t.grid.group === g)));
