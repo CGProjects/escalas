@@ -223,8 +223,16 @@
   .pill.on { background: var(--sky); border-color: var(--sky); color: var(--sky-ink); }
   #gridBtn { margin-left: auto; }
   .stick .gridbar { margin: 8px 0 0; }
-  .gbadge { height: 24px; padding: 0 9px; border-radius: 6px; border: 0; background: var(--sky); color: var(--sky-ink); font-weight: 700; font-size: 13px; cursor: pointer; }
-  .gbadge.on { outline: 2px solid var(--text); outline-offset: 1px; }
+  /* Grupo (v1.70): botón arriba a la derecha de la tarjeta. */
+  .card > summary, .card > .body { position: relative; }
+  .gbadge { position: absolute; top: -6px; right: -4px; height: 34px; min-width: 46px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--sky); background: transparent; color: var(--sky); font-weight: 700; font-size: 14px; white-space: nowrap; cursor: pointer; }
+  .gbadge:focus-visible { outline: 2px solid var(--text); outline-offset: 1px; }
+  .card.hasg .airline { padding-right: 76px; min-height: 24px; align-items: center; }
+  @media (min-width: 760px) {
+    .card.hasg > summary, .card.hasg > .body { padding-right: 80px; }
+    .card.hasg .airline { padding-right: 0; }
+  }
+  .gbadge.on { background: var(--sky); color: var(--sky-ink); }
   .fsearch { position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 30; display: flex; align-items: center; gap: 8px; }
   .fsearch .search { display: none; position: relative; flex: 1; margin: 0; }
   .fsearch.open { left: 16px; }
@@ -307,7 +315,7 @@
   <div class="wrap">
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
-    <span id="appVersion">v1.69 &middot; 15/12/2026 14:37</span>
+    <span id="appVersion">v1.70 &middot; 17/12/2026 19:04</span>
   </div>
 </footer>
 <div id="gridModal" class="modal hidden"></div>
@@ -995,8 +1003,10 @@ function cardHtml(turn, c, now) {
   const planned = a && d && a.sched && d.sched ? Math.round((d.sched.ms - a.sched.ms) / 60000) : null;
   // Desplegable solo si hay algo que no esté ya en la tarjeta.
   const more = detailsHtml(turn);
+  // Grupo de la parrilla (v1.70): botón arriba a la derecha; al pulsarlo filtra por ese grupo.
+  const group = (turn.grid && turn.grid.group) || "", groupOn = !!group && state.group === group;
   const body = `
-      <div class="airline">${turn.grid && turn.grid.group ? `<button type="button" class="gbadge${state.group === turn.grid.group ? " on" : ""}" data-fgroup="${esc(turn.grid.group)}" aria-label="Filtrar grupo ${esc(turn.grid.group)}">${esc(turn.grid.group)}</button>` : ""}${airlineHtml}</div>
+      <div class="airline">${airlineHtml}</div>${group ? `<button type="button" class="gbadge${groupOn ? " on" : ""}" data-fgroup="${esc(group)}" aria-pressed="${groupOn}" aria-label="Filtrar por el grupo ${esc(group)}">${esc(group)}${groupOn ? " ✕" : ""}</button>` : ""}
       <div class="head"><h3 class="route">${route}</h3><span class="chip ${c.chip}">${esc(c.label)}</span></div>
       <div class="reg">${PLANE}<span>${reg ? `Matrícula <strong>${esc(reg)}</strong>${((a && a.reg) ? a : d).regFrom === "deducida" ? ` <span class="ded">(deducida)</span>` : ""}` : "Matrícula sin asignar"}${model ? " · " + esc(model) : ""}</span></div>
       ${turn.grid ? gridHtml(turn) : ""}
@@ -1008,7 +1018,7 @@ function cardHtml(turn, c, now) {
         <div class="mid">${planned !== null ? `<span class="gt" title="Tiempo de escala programado">${fmtDur(planned)}</span>` : ""}<div class="bar"><span style="width:${prog.toFixed(0)}%"></span></div></div>
         <div class="t r">${side(d, false)}</div>
       </div>`;
-  const cls = `card ${c.kind}${c.chip === "board" || c.chip === "air" ? " " + c.chip : ""}`;
+  const cls = `card${group ? " hasg" : ""} ${c.kind}${c.chip === "board" || c.chip === "air" ? " " + c.chip : ""}`;
   const key = turnKey(turn);
   if (!more) return `<article class="${cls}" data-key="${esc(key)}"><div class="body">${body}</div></article>`;
   return `<details class="${cls}" data-key="${esc(key)}"${state.open.has(key) ? " open" : ""}>
@@ -1277,7 +1287,7 @@ async function fetchGrid(code) {
 // Stand y grupo de la parrilla en la tarjeta (solo como dato).
 function gridHtml(turn) {
   const g = turn.grid;
-  const bits = [g.stand ? `Stand <b>${esc(g.stand)}</b>` : ""].filter(Boolean); // el grupo va arriba a la izquierda (v1.60)
+  const bits = [g.stand ? `Stand <b>${esc(g.stand)}</b>` : ""].filter(Boolean); // el grupo va arriba a la derecha (v1.70)
   return bits.length ? `<div class="pg"><span class="pg-tag">Parrilla</span>${bits.join(" · ")}</div>` : "";
 }
 
@@ -1904,7 +1914,7 @@ function init() {
   clear.addEventListener("click", () => { search.value = ""; setQ(""); fs.classList.remove("open"); search.blur(); });
   $("groupBtn").addEventListener("click", () => { state.groupsOpen = !state.groupsOpen; state.gridOpen = false; render(); });
   $("gridBtn").addEventListener("click", () => { state.gridOpen = !state.gridOpen; state.groupsOpen = false; render(); });
-  // Grupo de la tarjeta (arriba a la izquierda): filtra por ese grupo; pulsado otra vez, se quita el filtro.
+  // Grupo de la tarjeta (arriba a la derecha): filtra por ese grupo; pulsado otra vez, se quita el filtro.
   $("list").addEventListener("click", (e) => {
     const b = e.target.closest("[data-fgroup]");
     if (!b) return;
