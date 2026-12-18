@@ -315,7 +315,7 @@
   <div class="wrap">
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
-    <span id="appVersion">v1.71 &middot; 17/12/2026 19:21</span>
+    <span id="appVersion">v1.72 &middot; 18/12/2026 20:14</span>
   </div>
 </footer>
 <div id="gridModal" class="modal hidden"></div>
@@ -830,7 +830,8 @@ function isReturnOf(a, d) {
 function canFly(a, d, now) {
   if (plannedAt(d) <= plannedAt(a)) return false;
   if (d.status === "Departed" && d.t <= a.t) return false;
-  if (hasLeft(d, now) && !hasLanded(a, now)) return false;
+  // v1.72: solo con el despegue confirmado; que haya pasado su hora no basta si su avión aún viene volando.
+  if (d.status === "Departed" && !hasLanded(a, now)) return false;
   return true;
 }
 
@@ -859,8 +860,10 @@ function pairByForecast(turns, now) {
     if (td.a || !d || CANCELLED.includes(d.status)) continue;
     const f = forecastOf(d.no);
     if (!f || !f.arrNo) continue;
+    // v1.72: los 25 min, por horario PROGRAMADO: si la llegada viene tarde, la salida también se retrasa y la
+    // unión sigue valiendo (antes, con la hora real de llegada, se separaban hasta pasar la hora de salida).
     const ta = turns.find((t) => t.a && !t.d && !t.left && !taken.has(t) && t.a.no === f.arrNo && !CANCELLED.includes(t.a.status) &&
-      canFly(t.a, d, now) && d.t - t.a.t >= MIN_TURN && !(t.a.reg && d.reg && t.a.reg !== d.reg));
+      canFly(t.a, d, now) && plannedAt(d) - plannedAt(t.a) >= MIN_TURN && !(t.a.reg && d.reg && t.a.reg !== d.reg));
     if (ta) { taken.add(td); ta.d = d; ta.forecast = f; }
   }
   return turns.filter((t) => !taken.has(t));
