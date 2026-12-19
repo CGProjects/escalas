@@ -1,7 +1,7 @@
 {
-  "name": "Escalas de hoy",
+  "name": "Escalas",
   "short_name": "Escalas",
-  "description": "Escalas de los aviones en un aeropuerto: cada llegada unida con la siguiente salida de la misma matrícula.",
+  "description": "Escalas ahora está en la app Aeropuerto.",
   "lang": "es",
   "start_url": "./",
   "scope": "./",
