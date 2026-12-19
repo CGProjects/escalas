@@ -315,7 +315,7 @@
   <div class="wrap">
     <button id="refresh" class="btn" type="button">Actualizar</button>
     <span id="updated" class="grow"></span>
-    <span id="appVersion">v1.72 &middot; 18/12/2026 20:14</span>
+    <span id="appVersion">v1.73.0 &middot; 19/12/2026 21:44</span>
   </div>
 </footer>
 <div id="gridModal" class="modal hidden"></div>
@@ -572,7 +572,7 @@ function applyFr24(wanted) {
       // Llegada estimada (v1.44, sin AeroDataBox): despegue real + tiempo programado de calzo a calzo − 15 min
       // (rodaje en el origen y aquí). Sin la salida programada del origen, se queda la programada.
       if (!isNaN(takeoff) && x.originSched && x.sched && x.sched.ms > x.originSched) {
-        const est = Math.round((takeoff + (x.sched.ms - x.originSched) - TAXI) / 60e3) * 60e3;
+        const est = etaOf(x) || Math.round((takeoff + (x.sched.ms - x.originSched) - TAXI) / 60e3) * 60e3;
         if (est !== x.t) { x.t = est; x.hm = clockText(est); x.late = Math.round((est - x.sched.ms) / 60000); changed = true; }
       }
       // Volando: ya despegó y no ha aterrizado. Antes de su hora estimada basta con el despegue; pasada
@@ -582,6 +582,30 @@ function applyFr24(wanted) {
     }
   }
   return { found, changed };
+}
+
+// ---------- Hora de llegada de Flightradar24 ----------
+// La calcula Flightradar24 con la posición del avión: más fiable que «despegue + tiempo de vuelo normal». Cuesta 8 créditos
+// por avión, así que se pide una vez por vuelo, ya volando y a una hora o menos de llegar; el servidor la guarda para todos.
+const etas = new Map(), etaAsked = new Map();
+const etaKey = (x) => `${x.no}|${plannedAt(x)}`;
+const etaOf = (x) => { const e = etas.get(etaKey(x)); return e && e > x.takeoff ? Math.round(e / 60e3) * 60e3 : 0; };
+async function askEtas(flights) {
+  const now = Date.now();
+  if (state.day !== "hoy") return;
+  const want = flights.arr.filter((x) => x.airborne && x.takeoff && x.t - now <= 60 * 60e3 && /^[A-Z0-9]{2}\d+$/.test(x.no) &&
+    !etas.has(etaKey(x)) && now - (etaAsked.get(etaKey(x)) || 0) > 5 * 60e3);
+  try {
+    for (let i = 0; i < want.length; i += 15) {
+      const part = want.slice(i, i + 15);
+      part.forEach((x) => etaAsked.set(etaKey(x), now));
+      const res = await fetch(`${WORKER}/eta?flights=${part.map((x) => x.no).join(",")}`);
+      if (!res.ok) break;
+      const j = await res.json();
+      for (const x of part) { const e = Date.parse((j[x.no] || {}).eta || ""); if (Math.abs(e - x.t) < 3 * 3600e3) etas.set(etaKey(x), e); }
+    }
+  } catch (e) { /* sin hora de Flightradar24: queda la estimada de siempre */ }
+  if (want.length) applyFr24(flights.arr);
 }
 
 // Salida que ya debería haber salido (su hora programada o estimada ya pasó) y que, según una consulta
@@ -1261,6 +1285,8 @@ async function enrichFromFR24(code, flights) {
     });
     if (!current()) return;
     state.frNote = `Flightradar24: ${n} matrículas`;
+    await askEtas(flights); // v1.73: hora de llegada de los que están a una hora o menos
+    if (!current()) return;
   } catch (e) {
     if (!current()) return;
     state.frNote = e instanceof TypeError ? "Flightradar24: sin conexión" : e.message;
