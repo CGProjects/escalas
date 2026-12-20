@@ -1,6 +1,6 @@
 // Sustituye a la app Escalas (v1) en los dispositivos que la tenían: solo guarda el mensaje.
-// Borra únicamente las copias de Escalas; las de Aeropuerto y Turnos (misma web) no se tocan.
-const CACHE = "escalas-v2.0.0";
+// Borra únicamente las copias de Escalas; las de Hub Rampa y Turnos (misma web) no se tocan.
+const CACHE = "escalas-v2.0.1";
 const FILES = ["./", "manifest.webmanifest", "icon-192.png", "icon-512.png", "apple-touch-icon.png",
   "fonts/barlow-400.woff2", "fonts/barlow-600.woff2", "fonts/barlow-condensed-700.woff2"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: "no-cache" })))).then(() => self.skipWaiting())); });

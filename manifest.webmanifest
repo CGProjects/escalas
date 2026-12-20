@@ -1,7 +1,7 @@
 {
   "name": "Escalas",
   "short_name": "Escalas",
-  "description": "Escalas ahora está en la app Aeropuerto.",
+  "description": "Escalas ahora está en la app Hub Rampa.",
   "lang": "es",
   "start_url": "./",
   "scope": "./",
